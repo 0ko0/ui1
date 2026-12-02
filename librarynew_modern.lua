@@ -1,5 +1,5 @@
 --[[
-	Tora UI Library - v2 (đen trắng, hiện đại)
+	Tora UI Library - v4 (đen trắng, hiện đại, có icon)
 
 	API giữ nguyên như bản gốc:
 		local window = library:CreateWindow("Title")
@@ -17,22 +17,308 @@
 		library.mobileButton = true / false       -- nút tròn bật/tắt UI (mặc định tự bật trên điện thoại)
 		library:Destroy()
 		library.theme                             -- bảng màu / độ trong suốt
+
+	Mới trong v3 (chạy tốt trên các thiết bị chạy được executor: PC / điện thoại / máy tính bảng):
+		library.device = "Phone" | "Tablet" | "Desktop"             -- tự nhận diện (có thể gán trước khi Init để ép)
+		library.touch = true / false                                    -- đang dùng cảm ứng (nút to hơn, dễ bấm hơn)
+		Tự co giãn UI theo độ phân giải, xoay màn hình, đổi kích thước cửa sổ:
+			library:SetScale("auto")  /  library:SetScale(1.2)         -- "auto" là mặc định
+		library:Arrange()                                               -- xếp lại các window cho vừa màn hình
+		library:Relayout()                                              -- tính lại bố cục (tự gọi khi đổi kích thước)
+		library.toggleKey = Enum.KeyCode.RightShift                     -- phím bật / tắt UI trên PC (mặc định tắt)
+		library.notifyPosition = "TopRight" | "BottomRight"             -- mặc định: cảm ứng ở trên, PC ở dưới
+		library.lite = true / false                                     -- bỏ bóng đổ cho máy yếu (mặc định bật trên điện thoại)
+		Điện thoại: AddBind chạm là chạy (không cần bàn phím), tooltip hiện khi nhấn giữ,
+					bàn phím ảo tự đẩy UI lên để không che ô nhập, kéo window / slider mượt hơn
+
+	Mới trong v4 (icon - dùng module Footagesus/Icons: lucide / solar / craft / geist / sfsymbols / gravity):
+		library:CreateWindow("Tiêu đề", "lucide:settings")                   -- icon ở tiêu đề window
+		window:AddFolder("Tên", "lucide:folder")                              -- icon ở folder
+		AddLabel / AddToggle / AddButton / AddBind / AddSlider / AddList / AddBox / AddColor({text = "...", icon = "lucide:zap"})
+		library:Notify({Title = "", Content = "", Icon = "lucide:bell"})      -- hoặc Type = "success" | "error" | "warning" | "info"
+		Tên icon: "gói:tên" (vd "lucide:home", "solar:home-bold"), hoặc chỉ "home" (dùng gói mặc định), hoặc rbxassetid://... / số
+		library:SetIconPack("lucide")                                         -- đổi gói mặc định
+		library:AddIcons("custom", {logo = 123456})                           -- thêm icon riêng, dùng như "custom:logo"
+		library:GetIcon("lucide:home")  /  library:CreateIcon(parent, "lucide:home", 16, Color3)
+		library.useIcons = false                                              -- tắt toàn bộ icon (UI quay về dạng vẽ tay)
+		Gói icon chỉ tải khi cần (lần đầu dùng). Tải lỗi hoặc không có tên icon thì UI tự quay về dạng không icon.
 ]]
 
-local library = {flags = {}, windows = {}, open = true, zIndex = 1, mobileButton = nil}
+local library = {
+	flags = {}, windows = {}, open = true, zIndex = 1, mobileButton = nil,
+	uiScale = 1, scaleSetting = "auto", toggleKey = nil, notifyPosition = nil,
+	useIcons = true,
+}
 
 --Services
 local runService = game:GetService("RunService")
 local tweenService = game:GetService("TweenService")
 local textService = game:GetService("TextService")
 local inputService = game:GetService("UserInputService")
+local guiService = game:GetService("GuiService")
 local ui = Enum.UserInputType.MouseButton1
 local touchInput = Enum.UserInputType.Touch
 local moveInput = Enum.UserInputType.MouseMovement
 
---Layout
-local isMobile = inputService.TouchEnabled and not inputService.KeyboardEnabled
-local WIDTH = isMobile and 228 or 248
+--Theo dõi các kết nối toàn cục để library:Destroy() dọn sạch được
+local connections = {}
+local function bind(signal, fn)
+	local c = signal:Connect(fn)
+	connections[#connections + 1] = c
+	return c
+end
+
+--Icon module (Footagesus/Icons): lucide / solar / craft / geist / sfsymbols / gravity
+--Gói icon chỉ tải khi có icon được dùng lần đầu. Tải lỗi thì UI tự quay về dạng không icon.
+local IconModule = (function()
+	local cloneref = (cloneref or clonereference or function(instance)
+		return instance
+	end)
+	local HttpService = cloneref(game:GetService("HttpService"))
+
+	local function IsExploit()
+		return (request or http_request or (syn and syn.request) or (http and http.request)) and true or false
+	end
+
+	local function Get(url)
+		if IsExploit() then
+			return game:HttpGet(url)
+		end
+		return HttpService:GetAsync(url)
+	end
+
+	local PACK_URL = "https://raw.githubusercontent.com/Footagesus/Icons/refs/heads/main/%s/dist/Icons.lua"
+	local KNOWN_PACKS = { lucide = true, solar = true, craft = true, geist = true, sfsymbols = true, gravity = true }
+	local failedPacks = {}
+
+	local IconModule = {
+		IconsType = "lucide",
+
+		New = nil,
+		IconThemeTag = nil,
+	}
+
+	--IconModule.Icons.lucide / .solar / ...: gói được tải ở lần truy cập đầu tiên
+	IconModule.Icons = setmetatable({}, {
+		__index = function(icons, packName)
+			if not KNOWN_PACKS[packName] or failedPacks[packName] then
+				return nil
+			end
+			local ok, pack = pcall(function()
+				return loadstring(Get(string.format(PACK_URL, packName)))()
+			end)
+			if ok and type(pack) == "table" then
+				rawset(icons, packName, pack)
+				return pack
+			end
+			failedPacks[packName] = true
+			return nil
+		end,
+	})
+
+	local function parseIconString(iconString)
+		if type(iconString) == "string" then
+			local splitIndex = iconString:find(":")
+			if splitIndex then
+				local iconType = iconString:sub(1, splitIndex - 1)
+				local iconName = iconString:sub(splitIndex + 1)
+				return iconType, iconName
+			end
+		end
+		return nil, iconString
+	end
+
+	function IconModule.AddIcons(packName, iconsData)
+		if type(packName) ~= "string" or type(iconsData) ~= "table" then
+			error("AddIcons: packName must be string, iconsData must be table")
+			return
+		end
+
+		if not IconModule.Icons[packName] then
+			IconModule.Icons[packName] = {
+				Icons = {},
+				Spritesheets = {},
+			}
+		end
+
+		for iconName, iconValue in pairs(iconsData) do
+			if type(iconValue) == "number" or (type(iconValue) == "string" and iconValue:match("^rbxassetid://")) then
+				local imageId = iconValue
+				if type(iconValue) == "number" then
+					imageId = "rbxassetid://" .. tostring(iconValue)
+				end
+
+				IconModule.Icons[packName].Icons[iconName] = {
+					Image = imageId,
+					ImageRectSize = Vector2.new(0, 0),
+					ImageRectPosition = Vector2.new(0, 0),
+					Parts = nil,
+				}
+				IconModule.Icons[packName].Spritesheets[imageId] = imageId
+			elseif type(iconValue) == "table" then
+				if iconValue.Image and iconValue.ImageRectSize and iconValue.ImageRectPosition then
+					local imageId = iconValue.Image
+					if type(imageId) == "number" then
+						imageId = "rbxassetid://" .. tostring(imageId)
+					end
+
+					IconModule.Icons[packName].Icons[iconName] = {
+						Image = imageId,
+						ImageRectSize = iconValue.ImageRectSize,
+						ImageRectPosition = iconValue.ImageRectPosition,
+						Parts = iconValue.Parts,
+					}
+
+					if not IconModule.Icons[packName].Spritesheets[imageId] then
+						IconModule.Icons[packName].Spritesheets[imageId] = imageId
+					end
+				else
+					warn("AddIcons: Invalid spritesheet data format for icon '" .. iconName .. "'")
+				end
+			else
+				warn("AddIcons: Unsupported data type for icon '" .. iconName .. "': " .. type(iconValue))
+			end
+		end
+	end
+
+	function IconModule.SetIconsType(iconType)
+		IconModule.IconsType = iconType
+	end
+
+	function IconModule.Init(New, IconThemeTag)
+		IconModule.New = New
+		IconModule.IconThemeTag = IconThemeTag
+
+		return IconModule
+	end
+
+	function IconModule.Icon(Icon, Type, DefaultFormat)
+		DefaultFormat = DefaultFormat ~= false
+
+		--số hoặc rbxassetid://...: dùng thẳng, không cần gói icon
+		if type(Icon) == "number" then
+			Icon = "rbxassetid://" .. tostring(Icon)
+		end
+		if type(Icon) == "string" and string.find(Icon, "^rbxassetid://") then
+			return DefaultFormat
+					and { Icon, { ImageRectSize = Vector2.new(0, 0), ImageRectPosition = Vector2.new(0, 0) } }
+				or Icon
+		end
+
+		local iconType, iconName = parseIconString(Icon)
+
+		local targetType = iconType or Type or IconModule.IconsType
+		local targetName = iconName
+
+		local iconSet = IconModule.Icons[targetType]
+
+		if iconSet and iconSet.Icons and iconSet.Icons[targetName] then
+			local sheet = iconSet.Spritesheets and iconSet.Spritesheets[tostring(iconSet.Icons[targetName].Image)]
+			if sheet then
+				return {
+					sheet,
+					iconSet.Icons[targetName],
+				}
+			end
+		elseif iconSet and type(iconSet[targetName]) == "string" and string.find(iconSet[targetName], "rbxassetid://") then
+			return DefaultFormat
+					and {
+						iconSet[targetName],
+						{ ImageRectSize = Vector2.new(0, 0), ImageRectPosition = Vector2.new(0, 0) },
+					}
+				or iconSet[targetName]
+		end
+		return nil
+	end
+
+	function IconModule.GetIcon(Icon, Type)
+		return IconModule.Icon(Icon, Type, false)
+	end
+
+	function IconModule.Icon2(Icon, Type, DefaultFormat)
+		return IconModule.Icon(Icon, Type, true)
+	end
+
+	function IconModule.Image(IconConfig)
+		local Icon = {
+			Icon = IconConfig.Icon or nil,
+			Type = IconConfig.Type,
+			Colors = IconConfig.Colors or { (IconModule.IconThemeTag or Color3.new(1, 1, 1)), Color3.new(1, 1, 1) },
+			Size = IconConfig.Size or UDim2.new(0, 24, 0, 24),
+
+			IconFrame = nil,
+		}
+
+		local Colors = {}
+		for index, color in next, Icon.Colors do
+			Colors[index] = {
+				ThemeTag = typeof(color) == "string" and color or nil,
+				Color = typeof(color) == "Color3" and color or nil,
+			}
+		end
+		local function colorAt(index)
+			return Colors[index] or Colors[#Colors] or { Color = Color3.new(1, 1, 1) }
+		end
+
+		local IconLabel = IconModule.Icon2(Icon.Icon, Icon.Type)
+		if not IconLabel then
+			return Icon
+		end
+		local isrbxassetid = typeof(IconLabel) == "string" and string.find(IconLabel, "rbxassetid://") ~= nil
+		local data = (not isrbxassetid) and IconLabel[2] or nil
+
+		--dựng một ImageLabel: có IconModule.New (kèm ThemeTag) thì dùng New, không thì Instance.new
+		local function make(props, color, parent)
+			local New = IconModule.New
+			if New then
+				props.ImageColor3 = color.Color or nil
+				props.ThemeTag = color.ThemeTag and { ImageColor3 = color.ThemeTag } or nil
+				props.Parent = parent
+				return New("ImageLabel", props)
+			end
+			local inst = Instance.new("ImageLabel")
+			inst.BackgroundTransparency = 1
+			inst.ImageColor3 = color.Color or Color3.new(1, 1, 1)
+			for property, value in next, props do
+				inst[property] = value
+			end
+			inst.Parent = parent
+			return inst
+		end
+
+		local IconFrame = make({
+			Size = Icon.Size,
+			BackgroundTransparency = 1,
+			Image = isrbxassetid and IconLabel or IconLabel[1],
+			ImageRectSize = data and data.ImageRectSize or nil,
+			ImageRectOffset = data and data.ImageRectPosition or nil,
+		}, colorAt(1))
+
+		if data and data.Parts then
+			for index, part in next, data.Parts do
+				local IconPartLabel = IconModule.Icon(part, Icon.Type)
+				if IconPartLabel then
+					make({
+						Size = UDim2.new(1, 0, 1, 0),
+						BackgroundTransparency = 1,
+						Image = IconPartLabel[1],
+						ImageRectSize = IconPartLabel[2].ImageRectSize,
+						ImageRectOffset = IconPartLabel[2].ImageRectPosition,
+					}, colorAt(1 + index), IconFrame)
+				end
+			end
+		end
+
+		Icon.IconFrame = IconFrame
+
+		return Icon
+	end
+
+	return IconModule
+end)()
+
+--Layout (applyMetrics() chỉnh lại theo thiết bị trước khi dựng UI)
+local WIDTH = 248
 local GAP = 14
 local START_X, START_Y = 20, 20
 local HEADER_H = 44
@@ -40,8 +326,92 @@ local FOLDER_H = 34
 local ROW_H = 36
 local BUTTON_H = 38
 local FIELD_H = 48
+local ITEM_H = 30
+local SLIDER_H = 52
+local VALUE_H = 22
+local TOUCH = false --true: đang dùng cảm ứng -> control to hơn, ngón tay bấm dễ hơn
 local POPUP_Z = 10000
 local NOTIFY_W = 284
+
+--Thiết bị & kích thước màn hình
+--Kích thước thật của màn hình (pixel vật lý, chưa chia UIScale)
+local function physicalSize()
+	local s = library.base and library.base.AbsoluteSize or Vector2.new(0, 0)
+	if s.X <= 0 or s.Y <= 0 then
+		local cam = workspace.CurrentCamera
+		s = (cam and cam.ViewportSize.X > 0 and cam.ViewportSize.Y > 0) and cam.ViewportSize or Vector2.new(1280, 720)
+	end
+	return s
+end
+
+--Kích thước màn hình theo đơn vị của UI (đã chia UIScale): mọi phép tính bố cục dùng giá trị này
+local function screenSize()
+	return physicalSize() / library.uiScale
+end
+
+local function detectDevice()
+	local touch, keyboard, mouse = inputService.TouchEnabled, inputService.KeyboardEnabled, inputService.MouseEnabled
+	if touch and not keyboard and not mouse then
+		local s = physicalSize()
+		return math.min(s.X, s.Y) >= 600 and "Tablet" or "Phone"
+	end
+	return "Desktop"
+end
+
+local function detectTouch()
+	local device = library.device
+	if device == "Phone" or device == "Tablet" then
+		return true
+	end
+	return inputService.TouchEnabled and inputService:GetLastInputType() == Enum.UserInputType.Touch
+end
+
+--Thiết bị không có bàn phím (điện thoại / máy tính bảng thuần cảm ứng)
+local function noKeyboard()
+	return inputService.TouchEnabled and not inputService.KeyboardEnabled
+end
+
+local function applyMetrics()
+	local device = library.device
+	WIDTH = device == "Phone" and 228 or 248
+	START_X = (device == "Phone" or device == "Tablet") and 28 or 20
+	START_Y = 20
+	if TOUCH then
+		HEADER_H, FOLDER_H, ROW_H, BUTTON_H, FIELD_H, ITEM_H, SLIDER_H, VALUE_H = 46, 40, 42, 44, 52, 38, 62, 26
+	else
+		HEADER_H, FOLDER_H, ROW_H, BUTTON_H, FIELD_H, ITEM_H, SLIDER_H, VALUE_H = 44, 34, 36, 38, 48, 30, 52, 22
+	end
+end
+
+--Hệ số co giãn tự động theo độ phân giải / loại thiết bị
+local function computeAutoScale()
+	local s = physicalSize()
+	local device = library.device
+	local base
+	if device == "Tablet" then
+		base = math.clamp(s.Y / 768, 1, 1.5)
+	elseif device == "Phone" then
+		base = 1
+	else
+		base = math.clamp(s.Y / 1080, 1, 3) --1080p = 100%, 4K khoảng 200%
+	end
+	--luôn đủ chỗ cho ít nhất 1 window (chiều ngang) và color picker (chiều dọc)
+	local fitW = s.X / (WIDTH + START_X * 2)
+	local fitH = s.Y / 330
+	return math.clamp(math.min(base, fitW, fitH), 0.55, 3)
+end
+
+local function applyScale()
+	if not (library.root and library.scaleObj) then return end
+	local s = library.scaleSetting
+	if type(s) ~= "number" then
+		s = computeAutoScale()
+	end
+	s = math.clamp(s, 0.4, 4)
+	library.uiScale = s
+	library.scaleObj.Scale = s
+	library.root.Size = UDim2.new(1 / s, 0, 1 / s, 0)
+end
 
 --Theme (đen trắng)
 --Các control là lớp phủ trắng trong suốt trên nền đen (giống cách Fluent xếp lớp),
@@ -80,7 +450,7 @@ end
 applyAccent(library.themes.White)
 
 --Locals
-local dragging, dragInput, dragStart, startPos, dragObject
+local dragging, dragInput, dragStart, startPos, dragObject, dragWindow
 
 local blacklistedKeys = {
 	Enum.KeyCode.Unknown, Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D,
@@ -140,10 +510,14 @@ local function insideObj(obj, pos)
 end
 
 local function update(input)
-	local delta = input.Position - dragStart
-	local screen = library.base and library.base.AbsoluteSize or Vector2.new(1280, 720)
+	--input.Position tính bằng pixel thật, chia UIScale để ra đơn vị của UI
+	local delta = (input.Position - dragStart) / library.uiScale
+	if dragWindow and delta.Magnitude > 4 then
+		dragWindow.moved = true
+	end
+	local screen = screenSize()
 	local x = math.clamp(startPos.X.Offset + delta.X, 60 - WIDTH, math.max(60, screen.X - 60))
-	local y = math.clamp(startPos.Y.Offset + delta.Y, -36, math.max(0, screen.Y - 50))
+	local y = math.clamp(startPos.Y.Offset + delta.Y, 0, math.max(0, screen.Y - 50))
 	dragObject:TweenPosition(UDim2.new(startPos.X.Scale, x, startPos.Y.Scale, y), "Out", "Quint", 0.1, true)
 end
 
@@ -196,10 +570,11 @@ local function motor(initial, apply, frequency, damping)
 end
 
 --From: https://devforum.roblox.com/t/how-to-create-a-simple-rainbow-effect-using-tweenService/221849/2
-local chromaColor = Color3.fromRGB(255, 0, 0)
 local rainbowTime = 5
-runService.Heartbeat:Connect(function(dt)
-	chromaColor = Color3.fromHSV(tick() % rainbowTime / rainbowTime, 1, 1)
+local function chroma()
+	return Color3.fromHSV(tick() % rainbowTime / rainbowTime, 1, 1)
+end
+bind(runService.Heartbeat, function(dt)
 	if next(springs) then
 		stepSprings(dt or 1 / 60)
 	end
@@ -309,8 +684,99 @@ local function interact(gui, handler)
 	end)
 end
 
---Mũi tên chevron vẽ bằng 2 thanh xoay (không cần asset). Rotation 0 = hướng xuống.
-local function createChevron(parent, size, color)
+--Icon helpers: dựng ImageLabel từ module icon ở trên.
+--name: "gói:tên" (vd "lucide:home"), "tên" (gói mặc định), rbxassetid://... hoặc số.
+--Có thể truyền bảng {"tên1", "tên2"}: tên nào có thì dùng. Không có icon / tải lỗi -> nil (UI tự quay về dạng không icon).
+local function resolveIcon(name)
+	if library.useIcons == false or name == nil or name == "" then
+		return nil
+	end
+	local list = type(name) == "table" and name or {name}
+	for _, candidate in ipairs(list) do
+		local ok, found = pcall(IconModule.Icon, candidate)
+		if ok and found then
+			return candidate
+		end
+	end
+	return nil
+end
+
+local function createIcon(parent, name, size, color)
+	local resolved = resolveIcon(name)
+	if not resolved then
+		return nil
+	end
+	local ok, result = pcall(IconModule.Image, {
+		Icon = resolved,
+		Size = UDim2.new(0, size, 0, size),
+		Colors = {color, color},
+	})
+	local frame = ok and type(result) == "table" and result.IconFrame
+	if not frame then
+		return nil
+	end
+	frame.Name = "Icon"
+	frame.BorderSizePixel = 0
+	frame.AnchorPoint = Vector2.new(0.5, 0.5)
+	frame.Position = UDim2.new(0.5, 0, 0.5, 0)
+	local layers = {frame}
+	for _, child in ipairs(frame:GetChildren()) do
+		if child:IsA("ImageLabel") then
+			layers[#layers + 1] = child
+		end
+	end
+	frame.Parent = parent
+	return {holder = frame, layers = layers}
+end
+
+local function paintIcon(icon, color)
+	if not icon then return end
+	for _, layer in ipairs(icon.layers) do
+		layer.ImageColor3 = color
+	end
+end
+
+local function setIconTransparency(icon, value)
+	if not icon then return end
+	for _, layer in ipairs(icon.layers) do
+		layer.ImageTransparency = value
+	end
+end
+
+--Icon cho một dòng control: đặt bên trái, trả về (icon, độ dịch chữ sang phải)
+local ICON_SHIFT = 24
+local function rowIcon(option, parent, x, yScale, yOffset)
+	local icon = createIcon(parent, option.icon, 16, theme.SubText)
+	if not icon then
+		return nil, 0
+	end
+	icon.holder.AnchorPoint = Vector2.new(0, 0.5)
+	icon.holder.Position = UDim2.new(0, x, yScale, yOffset)
+	return icon, ICON_SHIFT
+end
+
+--Icon API công khai
+library.icons = IconModule
+
+function library:SetIconPack(pack)
+	IconModule.SetIconsType(pack)
+end
+
+function library:AddIcons(pack, data)
+	IconModule.AddIcons(pack, data)
+end
+
+function library:GetIcon(name, pack)
+	return IconModule.GetIcon(name, pack)
+end
+
+function library:CreateIcon(parent, name, size, color)
+	local icon = createIcon(parent, name, size or 16, color or theme.Text)
+	return icon and icon.holder or nil
+end
+
+--Mũi tên chevron vẽ bằng 2 thanh xoay (dự phòng khi không có icon). Rotation 0 = hướng xuống.
+local function drawChevron(parent, size, color)
 	local holder = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0.5, 0, 0.5, 0),
@@ -336,7 +802,17 @@ local function createChevron(parent, size, color)
 	return {holder = holder, arms = arms}
 end
 
+--Mũi tên: ưu tiên icon lucide, không có icon thì quay về dạng vẽ tay. Rotation 0 = hướng xuống.
+local function createChevron(parent, size, color)
+	local icon = createIcon(parent, {"lucide:chevron-down"}, size + 4, color)
+	if icon then
+		return {holder = icon.holder, arms = {}, icon = icon}
+	end
+	return drawChevron(parent, size, color)
+end
+
 local function paintChevron(chevron, color)
+	paintIcon(chevron.icon, color)
 	for _, arm in ipairs(chevron.arms) do
 		arm.BackgroundColor3 = color
 	end
@@ -344,6 +820,7 @@ end
 
 --Bóng đổ giả bằng các lớp bo góc mờ chồng nhau (không cần asset)
 local function shadow(parent)
+	if library.lite then return end
 	local layers = {{2, 0.88}, {6, 0.93}, {11, 0.96}, {17, 0.98}}
 	for _, layer in ipairs(layers) do
 		local e = layer[1]
@@ -359,29 +836,32 @@ local function shadow(parent)
 	end
 end
 
-local function screenSize()
-	local s = library.base and library.base.AbsoluteSize or Vector2.new(0, 0)
-	if s.X <= 0 or s.Y <= 0 then
-		local cam = workspace.CurrentCamera
-		s = cam and cam.ViewportSize or Vector2.new(1280, 720)
-	end
-	return s
-end
-
 local function maxWindowHeight()
 	return math.max(160, screenSize().Y - START_Y - 16)
 end
 
+--Vị trí mặc định của window thứ index: xếp ngang cho vừa màn hình, hết chỗ thì xếp chồng lệch (cascade)
+local function windowSlot(index)
+	local sw = screenSize().X
+	local cols = math.max(1, math.floor((sw - START_X * 2 + GAP) / (WIDTH + GAP)))
+	local col = index % cols
+	local layer = math.floor(index / cols)
+	local x = START_X + col * (WIDTH + GAP) + layer * 18
+	local y = START_Y + layer * (HEADER_H + 10)
+	return math.clamp(x, 0, math.max(0, sw - WIDTH)), y
+end
+
 local function popupPosition(anchor, w, h, alignX)
 	local origin = library.origin and library.origin.AbsolutePosition or Vector2.new(0, 0)
-	local rel = anchor.AbsolutePosition - origin
+	local scale = library.uiScale
+	local rel = (anchor.AbsolutePosition - origin) / scale
 	local screen = screenSize()
 	local x = math.clamp(rel.X + (alignX or 0), 6, math.max(6, screen.X - w - 6))
-	local y = rel.Y + anchor.AbsoluteSize.Y + 6
+	local y = rel.Y + anchor.AbsoluteSize.Y / scale + 6
 	if y + h > screen.Y - 6 then
 		y = math.max(6, rel.Y - h - 6)
 	end
-	return x, y
+	return x, math.clamp(y, 6, math.max(6, screen.Y - h - 6))
 end
 
 local function createPopup(w, h)
@@ -390,7 +870,7 @@ local function createPopup(w, h)
 		Size = UDim2.new(0, w, 0, h),
 		BackgroundTransparency = 1,
 		Visible = false,
-		Parent = library.base
+		Parent = library.root
 	})
 	shadow(wrapper)
 	local body = library:Create("Frame", {
@@ -447,22 +927,24 @@ end
 local tipState = {token = 0}
 
 local function ensureTip()
-	if tipState.frame or not library.base then return end
+	if tipState.frame or not library.root then return end
 	local frame = library:Create("Frame", {
 		ZIndex = POPUP_Z + 5,
 		Size = UDim2.new(0, 100, 0, 26),
 		BackgroundColor3 = theme.Header,
 		Visible = false,
-		Parent = library.base
+		Parent = library.root
 	})
 	corner(frame, 6)
 	stroke(frame, theme.Fill, 1, 0.85)
 	tipState.frame = frame
 	tipState.label = library:Create("TextLabel", {
-		Size = UDim2.new(1, 0, 1, 0),
+		Position = UDim2.new(0, 8, 0, 0),
+		Size = UDim2.new(1, -16, 1, 0),
 		BackgroundTransparency = 1,
 		TextSize = 12,
 		TextColor3 = theme.Dim,
+		TextWrapped = true,
 		Parent = frame
 	})
 end
@@ -472,9 +954,17 @@ local function moveTip(input)
 	if not f or not f.Visible then return end
 	local origin = library.origin and library.origin.AbsolutePosition or Vector2.new(0, 0)
 	local screen = screenSize()
-	local x = math.clamp(input.Position.X - origin.X + 14, 4, math.max(4, screen.X - f.AbsoluteSize.X - 4))
-	local y = math.clamp(input.Position.Y - origin.Y + 18, 4, math.max(4, screen.Y - f.AbsoluteSize.Y - 4))
-	f.Position = UDim2.fromOffset(x, y)
+	local px = (input.Position.X - origin.X) / library.uiScale
+	local py = (input.Position.Y - origin.Y) / library.uiScale
+	local w, h = f.Size.X.Offset, f.Size.Y.Offset
+	local touch = input.UserInputType == touchInput
+	--cảm ứng: hiện phía trên ngón tay để ngón không che chữ
+	local x = touch and (px - w / 2) or (px + 14)
+	local y = touch and (py - h - 30) or (py + 18)
+	f.Position = UDim2.fromOffset(
+		math.clamp(x, 4, math.max(4, screen.X - w - 4)),
+		math.clamp(y, 4, math.max(4, screen.Y - h - 4))
+	)
 end
 
 local function hideTip()
@@ -485,31 +975,66 @@ local function hideTip()
 end
 
 local function attachTooltip(gui, option)
+	local touchStart
+
+	local function show(input, delay)
+		tipState.token = tipState.token + 1
+		local token = tipState.token
+		task.delay(delay, function()
+			if token ~= tipState.token or not option.tooltip then return end
+			ensureTip()
+			if not tipState.frame then return end
+			local text = tostring(option.tooltip)
+			local maxW = math.max(120, math.min(260, screenSize().X - 48))
+			local bounds = textService:GetTextSize(text, 12, Enum.Font.GothamMedium, Vector2.new(maxW, 1000))
+			tipState.label.Text = text
+			tipState.frame.Size = UDim2.new(0, bounds.X + 22, 0, bounds.Y + 14)
+			tipState.frame.Visible = true
+			moveTip(input)
+			if input.UserInputType == touchInput then
+				task.delay(2.5, function()
+					if token == tipState.token then
+						hideTip()
+					end
+				end)
+			end
+		end)
+	end
+
 	gui.InputBegan:Connect(function(input)
-		if input.UserInputType == moveInput and option.tooltip then
-			tipState.token = tipState.token + 1
-			local token = tipState.token
-			task.delay(0.45, function()
-				if token ~= tipState.token then return end
-				ensureTip()
-				if not tipState.frame then return end
-				local text = tostring(option.tooltip)
-				tipState.label.Text = text
-				local w = textService:GetTextSize(text, 12, Enum.Font.GothamMedium, Vector2.new(260, 1000)).X + 22
-				tipState.frame.Size = UDim2.new(0, w, 0, 26)
-				tipState.frame.Visible = true
-				moveTip(input)
-			end)
+		if not option.tooltip then return end
+		if input.UserInputType == moveInput then
+			show(input, 0.45)
+		elseif input.UserInputType == touchInput then
+			--cảm ứng: nhấn giữ để xem tooltip
+			touchStart = input.Position
+			show(input, 0.5)
 		end
 	end)
 	gui.InputChanged:Connect(function(input)
 		if input.UserInputType == moveInput then
 			moveTip(input)
+		elseif input.UserInputType == touchInput and touchStart and (input.Position - touchStart).Magnitude > 14 then
+			--ngón tay đang kéo / cuộn: huỷ tooltip
+			touchStart = nil
+			hideTip()
 		end
 	end)
 	gui.InputEnded:Connect(function(input)
 		if input.UserInputType == moveInput then
 			hideTip()
+		elseif input.UserInputType == touchInput then
+			touchStart = nil
+			if tipState.frame and tipState.frame.Visible then
+				local token = tipState.token
+				task.delay(1.2, function() --giữ lại một lúc để kịp đọc
+					if token == tipState.token then
+						hideTip()
+					end
+				end)
+			else
+				tipState.token = tipState.token + 1 --chạm nhanh: không hiện tooltip
+			end
 		end
 	end)
 end
@@ -594,7 +1119,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		})
 	else
 		parentTable.main = library:Create("Frame", {
-			Position = UDim2.new(0, START_X + ((WIDTH + GAP) * (parentTable.position or 0)), 0, START_Y),
+			Position = UDim2.fromOffset(windowSlot(parentTable.position or 0)),
 			Size = UDim2.new(0, WIDTH, 0, size),
 			BackgroundTransparency = 1,
 			Parent = parent
@@ -648,9 +1173,23 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		end)
 	end
 
+	--icon cạnh tiêu đề (window: CreateWindow(title, icon); folder: AddFolder(title, icon))
+	local titleX = subHolder and 12 or 16
+	local titleShift = 0
+	local titleIcon
+	if parentTable.icon then
+		local iconSize = subHolder and 14 or 16
+		titleIcon = createIcon(header, parentTable.icon, iconSize, subHolder and theme.SubText or theme.Text)
+		if titleIcon then
+			titleIcon.holder.AnchorPoint = Vector2.new(0, 0.5)
+			titleIcon.holder.Position = UDim2.new(0, titleX, 0.5, 0)
+			titleShift = iconSize + 8
+		end
+	end
+
 	titleLabel = library:Create("TextLabel", {
-		Position = UDim2.new(0, subHolder and 12 or 16, 0, 0),
-		Size = UDim2.new(1, -58, 1, 0),
+		Position = UDim2.new(0, titleX + titleShift, 0, 0),
+		Size = UDim2.new(1, -58 - titleShift, 1, 0),
 		BackgroundTransparency = 1,
 		Text = holderTitle,
 		TextSize = subHolder and 12 or 14,
@@ -687,6 +1226,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		chevron.holder.Rotation = -90 * (1 - v)
 		if subHolder then
 			titleLabel.TextColor3 = theme.SubText:Lerp(theme.Text, c01(v))
+			paintIcon(titleIcon, titleLabel.TextColor3)
 		end
 	end, 16, 0.9)
 
@@ -703,7 +1243,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			Position = UDim2.new(0, 0, 0, size),
 			Size = UDim2.new(1, 0, 1, -size),
 			BackgroundTransparency = 1,
-			ScrollBarThickness = 3,
+			ScrollBarThickness = TOUCH and 4 or 3,
 			ScrollBarImageColor3 = theme.Accent,
 			ScrollBarImageTransparency = 0.5,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -749,6 +1289,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		end
 	end
 	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(refreshLayout)
+	parentTable.refreshLayout = refreshLayout
 
 	--đường kẻ + phần che góc của header theo trạng thái mở / thu gọn
 	local hairM, coverToken
@@ -794,6 +1335,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			if isPress(input) then
 				pressPos = input.Position
 				dragObject = parentTable.main
+				dragWindow = parentTable
 				dragging = true
 				dragInput = input.UserInputType == touchInput and input or nil
 				dragStart = input.Position
@@ -807,7 +1349,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		end)
 		header.InputEnded:Connect(function(input)
 			if isPress(input) and pressPos then
-				if (input.Position - pressPos).Magnitude < 5 then
+				if (input.Position - pressPos).Magnitude < (TOUCH and 10 or 5) * library.uiScale then
 					setOpen(not parentTable.open)
 				end
 				pressPos = nil
@@ -823,22 +1365,35 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 end
 
 local function createLabel(option, parent)
-	local main = library:Create("TextLabel", {
+	local holder = library:Create("Frame", {
 		LayoutOrder = option.position,
 		Size = UDim2.new(1, 0, 0, 24),
+		BackgroundTransparency = 1,
+		Parent = parent.content
+	})
+	local icon = createIcon(holder, option.icon, 14, theme.SubText)
+	local shift = icon and 22 or 0
+	local main = library:Create("TextLabel", {
+		Position = UDim2.new(0, shift, 0, 0),
+		Size = UDim2.new(1, -shift, 1, 0),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 12,
 		Font = Enum.Font.GothamMedium,
 		TextColor3 = theme.SubText,
 		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = icon and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center,
 		TextWrapped = true,
-		Parent = parent.content
+		Parent = holder
 	})
-	padding(main, 10, 10, 0, 0)
+	padding(main, 10, 10, icon and 5 or 0, 0)
+	if icon then
+		icon.holder.AnchorPoint = Vector2.new(0, 0)
+		icon.holder.Position = UDim2.new(0, 10, 0, 5)
+	end
 
 	local function fit()
-		main.Size = UDim2.new(1, 0, 0, math.max(24, main.TextBounds.Y + 8))
+		holder.Size = UDim2.new(1, 0, 0, math.max(24, main.TextBounds.Y + (icon and 10 or 8)))
 	end
 	main:GetPropertyChangedSignal("TextBounds"):Connect(fit)
 	fit()
@@ -887,9 +1442,10 @@ local function createToggle(option, parent)
 	})
 	corner(main, 8)
 
+	local icon, shift = rowIcon(option, main, 10, 0.5, 0)
 	local label = library:Create("TextLabel", {
-		Position = UDim2.new(0, 10, 0, 0),
-		Size = UDim2.new(1, -66, 1, 0),
+		Position = UDim2.new(0, 10 + shift, 0, 0),
+		Size = UDim2.new(1, -66 - shift, 1, 0),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 13,
@@ -937,6 +1493,7 @@ local function createToggle(option, parent)
 		trackStroke.Color = theme.Fill:Lerp(theme.Accent, q)
 		trackStroke.Transparency = c01(mix(0.85, 0, q))
 		main.BackgroundTransparency = c01(mix(1, 0.94, hoverV))
+		paintIcon(icon, theme.SubText:Lerp(theme.Text, c01(math.max(q, hoverV))))
 	end
 	local onM = motor(onP, function(v) onP = v; paint() end, 18, 0.8)
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
@@ -1008,6 +1565,16 @@ local function createButton(option, parent)
 		Parent = face
 	})
 
+	--icon nằm cạnh chữ, cả cụm (icon + chữ) căn giữa nút
+	local icon = createIcon(face, option.icon, 16, theme.Text)
+	local function layoutIcon()
+		if not icon then return end
+		local w = textService:GetTextSize(label.Text, 13, Enum.Font.GothamSemibold, Vector2.new(9e9, 9e9)).X
+		label.Position = UDim2.new(0, 12, 0, 0)
+		icon.holder.Position = UDim2.new(0.5, -w / 2 - 4, 0.5, 0)
+	end
+	layoutIcon()
+
 	--khi nhấn, mặt nút lún vào 1.5px và đổi sang màu nhấn
 	local function paint()
 		local inset = 1.5 * pressV
@@ -1017,6 +1584,7 @@ local function createButton(option, parent)
 		line.Transparency = c01(mix(theme.LineAlpha, theme.LineHover, hoverV))
 		fill.BackgroundTransparency = c01(1 - pressV)
 		label.TextColor3 = theme.Text:Lerp(theme.OnAccent, c01(pressV))
+		paintIcon(icon, label.TextColor3)
 	end
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
 	local pressM = motor(0, function(v) pressV = v; paint() end, 28, 1)
@@ -1034,6 +1602,7 @@ local function createButton(option, parent)
 	setmetatable(option, {__newindex = function(t, i, v)
 		if i == "Text" then
 			label.Text = tostring(v)
+			layoutIcon()
 		else
 			rawset(t, i, v)
 		end
@@ -1056,7 +1625,7 @@ local function createBind(option, parent)
 	local binding
 	local hoverV, bindV = 0, 0
 	local loop
-	local text = formatKey(option.key)
+	local text = noKeyboard() and "TAP" or formatKey(option.key)
 
 	local main = library:Create("TextButton", {
 		LayoutOrder = option.position,
@@ -1067,9 +1636,10 @@ local function createBind(option, parent)
 	})
 	corner(main, 8)
 
+	local icon, shift = rowIcon(option, main, 10, 0.5, 0)
 	local label = library:Create("TextLabel", {
-		Position = UDim2.new(0, 10, 0, 0),
-		Size = UDim2.new(1, -84, 1, 0),
+		Position = UDim2.new(0, 10 + shift, 0, 0),
+		Size = UDim2.new(1, -84 - shift, 1, 0),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 13,
@@ -1079,7 +1649,7 @@ local function createBind(option, parent)
 	})
 
 	local function sizeLabel(chipW)
-		label.Size = UDim2.new(1, -(chipW + 24), 1, 0)
+		label.Size = UDim2.new(1, -(chipW + 24 + shift), 1, 0)
 	end
 	sizeLabel(chipWidth(text))
 
@@ -1119,18 +1689,49 @@ local function createBind(option, parent)
 		chipStroke.Color = theme.Fill:Lerp(theme.Accent, c01(bindV))
 		chipStroke.Transparency = c01(mix(mix(theme.LineAlpha, theme.LineHover, hoverV), 0, c01(bindV)))
 		bindinput.TextColor3 = theme.Text:Lerp(theme.OnAccent, c01(bindV))
+		paintIcon(icon, theme.SubText:Lerp(theme.Text, c01(math.max(hoverV, bindV))))
 	end
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
 	local bindM = motor(0, function(v) bindV = v; paint() end, 22, 1)
 
+	local function startHold()
+		if loop then return end
+		loop = runService.Heartbeat:Connect(function()
+			if binding then
+				option.callback(true)
+				loop:Disconnect()
+				loop = nil
+			else
+				option.callback()
+			end
+		end)
+	end
+
+	local function stopHold()
+		if loop then
+			loop:Disconnect()
+			loop = nil
+			option.callback(true)
+		end
+	end
+
 	main.InputBegan:Connect(function(input)
 		if input.UserInputType == moveInput then
 			hoverM:Goal(1)
+		elseif isPress(input) and noKeyboard() and option.hold and not binding then
+			startHold() --điện thoại: giữ ngón tay = giữ phím
 		end
 	end)
 
 	main.InputEnded:Connect(function(input)
-		if isPress(input) then
+		if isPress(input) and noKeyboard() then
+			--điện thoại / máy tính bảng không có phím để gán: chạm là chạy luôn
+			if option.hold then
+				stopHold()
+			else
+				option.callback()
+			end
+		elseif isPress(input) then
 			binding = true
 			bindinput.Text = "..."
 			sizeLabel(chipWidth("..."))
@@ -1142,19 +1743,11 @@ local function createBind(option, parent)
 	end)
 	attachTooltip(main, option)
 
-	inputService.InputBegan:Connect(function(input)
+	bind(inputService.InputBegan, function(input)
 		if inputService:GetFocusedTextBox() then return end
 		if (input.KeyCode.Name == option.key or input.UserInputType.Name == option.key) and not binding then
 			if option.hold then
-				loop = runService.Heartbeat:Connect(function()
-					if binding then
-						option.callback(true)
-						loop:Disconnect()
-						loop = nil
-					else
-						option.callback()
-					end
-				end)
+				startHold()
 			else
 				option.callback()
 			end
@@ -1175,13 +1768,9 @@ local function createBind(option, parent)
 		end
 	end)
 
-	inputService.InputEnded:Connect(function(input)
-		if input.KeyCode.Name == option.key or input.UserInputType.Name == option.key or input.UserInputType.Name == "MouseMovement" then
-			if loop then
-				loop:Disconnect()
-				loop = nil
-				option.callback(true)
-			end
+	bind(inputService.InputEnded, function(input)
+		if input.KeyCode.Name == option.key or input.UserInputType.Name == option.key or input.UserInputType.Name == "MouseMovement" or (isPress(input) and noKeyboard()) then
+			stopHold()
 		end
 	end)
 
@@ -1212,6 +1801,7 @@ end
 local function createSlider(option, parent)
 	local sliding, activeInput
 	local fracV, hoverV, slideV = 0, 0, 0
+	local KNOB, KNOB_BIG = TOUCH and 16 or 12, TOUCH and 22 or 17
 
 	local function getRange()
 		local r = option.max - option.min
@@ -1224,14 +1814,15 @@ local function createSlider(option, parent)
 
 	local main = library:Create("Frame", {
 		LayoutOrder = option.position,
-		Size = UDim2.new(1, 0, 0, 52),
+		Size = UDim2.new(1, 0, 0, SLIDER_H),
 		BackgroundTransparency = 1,
 		Parent = parent.content
 	})
 
+	local icon, shift = rowIcon(option, main, 10, 0, 5 + VALUE_H / 2)
 	local title = library:Create("TextLabel", {
-		Position = UDim2.new(0, 10, 0, 5),
-		Size = UDim2.new(1, -84, 0, 22),
+		Position = UDim2.new(0, 10 + shift, 0, 5),
+		Size = UDim2.new(1, -84 - shift, 0, VALUE_H),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 13,
@@ -1243,7 +1834,7 @@ local function createSlider(option, parent)
 	local valueRound = library:Create("Frame", {
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, -8, 0, 5),
-		Size = UDim2.new(0, 58, 0, 22),
+		Size = UDim2.new(0, 58, 0, VALUE_H),
 		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = theme.FillAlpha,
 		Parent = main
@@ -1262,33 +1853,34 @@ local function createSlider(option, parent)
 	})
 
 	local track = library:Create("Frame", {
-		Position = UDim2.new(0, 10, 0, 38),
-		Size = UDim2.new(1, -20, 0, 6),
+		Position = UDim2.new(0, 10, 0, SLIDER_H - 14),
+		Size = UDim2.new(1, -20, 0, TOUCH and 8 or 6),
 		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = 0.88,
 		Parent = main
 	})
-	corner(track, 3)
+	corner(track, TOUCH and 4 or 3)
 
 	local fill = library:Create("Frame", {
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		Parent = track
 	})
-	corner(fill, 3)
+	corner(fill, TOUCH and 4 or 3)
 	accentGradient(fill, 0)
 
 	local knob = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Size = UDim2.new(0, 12, 0, 12),
+		Size = UDim2.new(0, KNOB, 0, KNOB),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		Parent = track
 	})
 	corner(knob, 8)
 	local knobStroke = stroke(knob, theme.Background, 2, 0)
 
+	local hitH = TOUCH and 30 or 24
 	local hit = library:Create("Frame", {
-		Position = UDim2.new(0, 0, 0, 28),
-		Size = UDim2.new(1, 0, 0, 24),
+		Position = UDim2.new(0, 0, 0, SLIDER_H - hitH),
+		Size = UDim2.new(1, 0, 0, hitH),
 		BackgroundTransparency = 1,
 		Parent = main
 	})
@@ -1299,12 +1891,13 @@ local function createSlider(option, parent)
 		fill.Position = UDim2.new(a, 0, 0, 0)
 		fill.Size = UDim2.new(b - a, 0, 1, 0)
 		local grow = c01(slideV + hoverV * 0.6)
-		local sz = mix(12, 17, grow)
+		local sz = mix(KNOB, KNOB_BIG, grow)
 		knob.Size = UDim2.new(0, sz, 0, sz)
 		knob.Position = UDim2.new(fracV, 0, 0.5, 0)
 		knobStroke.Color = theme.Background
 		valueStroke.Color = theme.Fill:Lerp(theme.Accent, c01(slideV))
 		valueStroke.Transparency = c01(mix(theme.LineAlpha, 0, c01(slideV)))
+		paintIcon(icon, theme.SubText:Lerp(theme.Text, c01(math.max(slideV, hoverV))))
 	end
 	local valueM = motor(frac(option.value), function(v) fracV = v; paint() end, 30, 1)
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
@@ -1333,14 +1926,14 @@ local function createSlider(option, parent)
 		end
 	end)
 
-	inputService.InputChanged:Connect(function(input)
+	bind(inputService.InputChanged, function(input)
 		if not sliding then return end
 		if input.UserInputType == moveInput or (input.UserInputType == touchInput and input == activeInput) then
 			setFromInput(input)
 		end
 	end)
 
-	inputService.InputEnded:Connect(function(input)
+	bind(inputService.InputEnded, function(input)
 		if sliding and isPress(input) then
 			sliding = false
 			activeInput = nil
@@ -1380,7 +1973,7 @@ end
 
 local function createList(option, parent, holder)
 	local valueCount = 0
-	local ITEM_H, MAX_ITEMS, SEARCH_MIN = 30, 5, 7
+	local MAX_ITEMS, SEARCH_MIN = 5, 7
 	local hoverV, openV = 0, 0
 	option.items = {}
 
@@ -1394,9 +1987,10 @@ local function createList(option, parent, holder)
 	corner(main, 8)
 	local line = stroke(main, theme.Fill, 1, theme.LineAlpha)
 
+	local icon, shift = rowIcon(option, main, 12, 0.5, 0)
 	local caption = library:Create("TextLabel", {
-		Position = UDim2.new(0, 12, 0, 8),
-		Size = UDim2.new(1, -44, 0, 13),
+		Position = UDim2.new(0, 12 + shift, 0, 8),
+		Size = UDim2.new(1, -44 - shift, 0, 13),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 11,
@@ -1408,8 +2002,8 @@ local function createList(option, parent, holder)
 	onTheme(function() caption.TextColor3 = theme.SubText end)
 
 	local listvalue = library:Create("TextLabel", {
-		Position = UDim2.new(0, 12, 0, 23),
-		Size = UDim2.new(1, -44, 0, 18),
+		Position = UDim2.new(0, 12 + shift, 0, 23),
+		Size = UDim2.new(1, -44 - shift, 0, 18),
 		BackgroundTransparency = 1,
 		Text = option.value,
 		TextSize = 13,
@@ -1434,6 +2028,7 @@ local function createList(option, parent, holder)
 		line.Transparency = c01(mix(mix(theme.LineAlpha, theme.LineHover, hoverV), 0, c01(openV)))
 		chevron.holder.Rotation = 180 * openV
 		paintChevron(chevron, theme.SubText:Lerp(theme.Text, c01(openV)))
+		paintIcon(icon, theme.SubText:Lerp(theme.Text, c01(math.max(hoverV, openV))))
 	end
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
 	local openM = motor(0, function(v) openV = v; paint() end, 20, 0.9)
@@ -1451,9 +2046,16 @@ local function createList(option, parent, holder)
 	})
 	corner(searchHolder, 6)
 	stroke(searchHolder, theme.Fill, 1, theme.LineAlpha)
+	local searchIcon = createIcon(searchHolder, {"lucide:search"}, 14, theme.SubText)
+	local searchX = 9
+	if searchIcon then
+		searchIcon.holder.AnchorPoint = Vector2.new(0, 0.5)
+		searchIcon.holder.Position = UDim2.new(0, 9, 0.5, 0)
+		searchX = 30
+	end
 	local searchBox = library:Create("TextBox", {
-		Position = UDim2.new(0, 9, 0, 0),
-		Size = UDim2.new(1, -18, 1, 0),
+		Position = UDim2.new(0, searchX, 0, 0),
+		Size = UDim2.new(1, -(searchX + 9), 1, 0),
 		BackgroundTransparency = 1,
 		PlaceholderText = "Tìm kiếm...",
 		PlaceholderColor3 = theme.Muted,
@@ -1466,7 +2068,7 @@ local function createList(option, parent, holder)
 	local content = library:Create("ScrollingFrame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundTransparency = 1,
-		ScrollBarThickness = 3,
+		ScrollBarThickness = TOUCH and 4 or 3,
 		ScrollBarImageColor3 = theme.Accent,
 		ScrollBarImageTransparency = 0.5,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -1499,7 +2101,9 @@ local function createList(option, parent, holder)
 
 	local function contentHeight()
 		local n = visibleCount()
-		local h = n == 0 and 36 or (math.min(n, MAX_ITEMS) * (ITEM_H + 2) + 6)
+		--màn hình thấp (điện thoại nằm ngang): giảm số dòng hiện cùng lúc cho popup khỏi tràn
+		local cap = math.max(3, math.min(MAX_ITEMS, math.floor((screenSize().Y * 0.5) / (ITEM_H + 2))))
+		local h = n == 0 and 36 or (math.min(n, cap) * (ITEM_H + 2) + 6)
 		return h + searchH()
 	end
 
@@ -1526,7 +2130,7 @@ local function createList(option, parent, holder)
 			searchBox.Text = ""
 		end
 		resizePopup()
-		local w = main.AbsoluteSize.X
+		local w = main.AbsoluteSize.X / library.uiScale
 		wrapper.Size = UDim2.new(0, w, 0, contentHeight())
 		return w, contentHeight(), 0
 	end, function(open) openM:Goal(open and 1 or 0) end)
@@ -1547,7 +2151,15 @@ local function createList(option, parent, holder)
 		for name, item in next, option.items do
 			local selected = name == option.value
 			tween(item.text, 0.15, {TextColor3 = selected and theme.Text or theme.Dim})
-			tween(item.dot, 0.15, {BackgroundTransparency = selected and 0 or 1})
+			if item.check then
+				paintIcon(item.check, theme.Accent)
+				for _, layer in ipairs(item.check.layers) do
+					tween(layer, 0.15, {ImageTransparency = selected and 0 or 1})
+				end
+			else
+				item.dot.BackgroundColor3 = theme.Accent
+				tween(item.dot, 0.15, {BackgroundTransparency = selected and 0 or 1})
+			end
 		end
 	end
 	onTheme(refreshSelection)
@@ -1578,23 +2190,32 @@ local function createList(option, parent, holder)
 			Parent = btn
 		})
 
+		--mục đang chọn: dấu tick (icon); không có icon thì dùng chấm tròn như cũ
+		local check = createIcon(btn, {"lucide:check"}, 14, theme.Accent)
+		if check then
+			check.holder.AnchorPoint = Vector2.new(1, 0.5)
+			check.holder.Position = UDim2.new(1, -8, 0.5, 0)
+			setIconTransparency(check, 1)
+		end
+
 		local dot = library:Create("Frame", {
 			AnchorPoint = Vector2.new(1, 0.5),
 			Position = UDim2.new(1, -10, 0.5, 0),
 			Size = UDim2.new(0, 6, 0, 6),
 			BackgroundColor3 = theme.Accent,
 			BackgroundTransparency = 1,
+			Visible = check == nil,
 			Parent = btn
 		})
 		corner(dot, 3)
 
 		btn.InputBegan:Connect(function(input)
-			if input.UserInputType == moveInput then
+			if input.UserInputType == moveInput or input.UserInputType == touchInput then
 				tween(btn, 0.12, {BackgroundTransparency = 0.92})
 			end
 		end)
 		btn.InputEnded:Connect(function(input)
-			if input.UserInputType == moveInput then
+			if input.UserInputType == moveInput or input.UserInputType == touchInput then
 				tween(btn, 0.12, {BackgroundTransparency = 1})
 			end
 		end)
@@ -1603,7 +2224,7 @@ local function createList(option, parent, holder)
 			self:Close()
 		end)
 
-		self.items[value] = {button = btn, text = text, dot = dot}
+		self.items[value] = {button = btn, text = text, dot = dot, check = check}
 		refreshSelection()
 		resizePopup()
 	end
@@ -1656,9 +2277,10 @@ local function createBox(option, parent)
 	corner(main, 8)
 	local line = stroke(main, theme.Fill, 1, theme.LineAlpha)
 
+	local icon, shift = rowIcon(option, main, 12, 0.5, 0)
 	local caption = library:Create("TextLabel", {
-		Position = UDim2.new(0, 12, 0, 8),
-		Size = UDim2.new(1, -24, 0, 13),
+		Position = UDim2.new(0, 12 + shift, 0, 8),
+		Size = UDim2.new(1, -24 - shift, 0, 13),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 11,
@@ -1670,8 +2292,8 @@ local function createBox(option, parent)
 	onTheme(function() caption.TextColor3 = theme.SubText end)
 
 	local inputvalue = library:Create("TextBox", {
-		Position = UDim2.new(0, 12, 0, 23),
-		Size = UDim2.new(1, -24, 0, 18),
+		Position = UDim2.new(0, 12 + shift, 0, 23),
+		Size = UDim2.new(1, -24 - shift, 0, 18),
 		BackgroundTransparency = 1,
 		Text = option.value,
 		PlaceholderText = option.placeholder or "",
@@ -1688,6 +2310,7 @@ local function createBox(option, parent)
 		main.BackgroundTransparency = c01(mix(theme.FillAlpha, theme.FillHover, hoverV))
 		line.Color = theme.Fill:Lerp(theme.Accent, c01(focusV))
 		line.Transparency = c01(mix(mix(theme.LineAlpha, theme.LineHover, hoverV), 0, c01(focusV)))
+		paintIcon(icon, theme.SubText:Lerp(theme.Text, c01(math.max(hoverV, focusV))))
 	end
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
 	local focusM = motor(0, function(v) focusV = v; paint() end, 22, 1)
@@ -1720,7 +2343,14 @@ local function createBox(option, parent)
 end
 
 local function createColorPickerWindow(option)
-	local W, H = WIDTH, 276
+	local svH = 120
+	local hueH = TOUCH and 20 or 14
+	local hueY = 10 + svH + 8
+	local previewY = hueY + hueH + 12
+	local btnH = TOUCH and 32 or 28
+	local row1 = previewY + 40
+	local row2 = row1 + btnH + 6
+	local W, H = WIDTH, row2 + btnH + 10
 	local svW = W - 20
 	local wrapper, body, scale = createPopup(W, H)
 
@@ -1734,7 +2364,7 @@ local function createColorPickerWindow(option)
 	--vùng chọn saturation / value
 	option.satval = library:Create("Frame", {
 		Position = UDim2.new(0, 10, 0, 10),
-		Size = UDim2.new(0, svW, 0, 120),
+		Size = UDim2.new(0, svW, 0, svH),
 		BackgroundColor3 = Color3.fromHSV(hue, 1, 1),
 		Parent = body
 	})
@@ -1759,12 +2389,12 @@ local function createColorPickerWindow(option)
 	option.satvalSlider = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(sat, 0, 1 - val, 0),
-		Size = UDim2.new(0, 16, 0, 16),
+		Size = UDim2.new(0, TOUCH and 22 or 16, 0, TOUCH and 22 or 16),
 		BackgroundColor3 = Color3.new(0, 0, 0),
 		BackgroundTransparency = 0.6,
 		Parent = option.satval
 	})
-	corner(option.satvalSlider, 8)
+	corner(option.satvalSlider, 11)
 	local svDot = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0.5, 0, 0.5, 0),
@@ -1777,8 +2407,8 @@ local function createColorPickerWindow(option)
 
 	--thanh hue
 	option.hue = library:Create("Frame", {
-		Position = UDim2.new(0, 10, 0, 138),
-		Size = UDim2.new(0, svW, 0, 14),
+		Position = UDim2.new(0, 10, 0, hueY),
+		Size = UDim2.new(0, svW, 0, hueH),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		Parent = body
 	})
@@ -1792,7 +2422,7 @@ local function createColorPickerWindow(option)
 	option.hueSlider = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(hue, 0, 0.5, 0),
-		Size = UDim2.new(0, 8, 0, 20),
+		Size = UDim2.new(0, 8, 0, hueH + 6),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		Parent = option.hue
 	})
@@ -1801,7 +2431,7 @@ local function createColorPickerWindow(option)
 
 	--xem trước + hex
 	option.visualize2 = library:Create("Frame", {
-		Position = UDim2.new(0, 10, 0, 164),
+		Position = UDim2.new(0, 10, 0, previewY),
 		Size = UDim2.new(0, 30, 0, 30),
 		BackgroundColor3 = currentColor,
 		Parent = body
@@ -1810,7 +2440,7 @@ local function createColorPickerWindow(option)
 	stroke(option.visualize2, theme.Fill, 1, 0.8)
 
 	local hexHolder = library:Create("Frame", {
-		Position = UDim2.new(0, 48, 0, 164),
+		Position = UDim2.new(0, 48, 0, previewY),
 		Size = UDim2.new(0, svW - 38, 0, 30),
 		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = theme.FillAlpha,
@@ -1892,7 +2522,7 @@ local function createColorPickerWindow(option)
 		end
 	end)
 
-	inputService.InputChanged:Connect(function(input)
+	bind(inputService.InputChanged, function(input)
 		if not (editingHue or editingSV) then return end
 		if input.UserInputType == moveInput or (input.UserInputType == touchInput and input == activeInput) then
 			if editingHue then
@@ -1903,7 +2533,7 @@ local function createColorPickerWindow(option)
 		end
 	end)
 
-	inputService.InputEnded:Connect(function(input)
+	bind(inputService.InputEnded, function(input)
 		if isPress(input) then
 			editingHue = false
 			editingSV = false
@@ -1913,10 +2543,10 @@ local function createColorPickerWindow(option)
 
 	--nút điều khiển
 	local half = (svW - 6) / 2
-	local resetBtn = miniButton(body, "Reset", 10, 204, half, 28, false)
-	local undoBtn = miniButton(body, "Undo", 16 + half, 204, half, 28, false)
-	local setBtn = miniButton(body, "Set", 10, 238, half, 28, true)
-	local rainbowBtn = miniButton(body, "Rainbow", 16 + half, 238, half, 28, false)
+	local resetBtn = miniButton(body, "Reset", 10, row1, half, btnH, false)
+	local undoBtn = miniButton(body, "Undo", 16 + half, row1, half, btnH, false)
+	local setBtn = miniButton(body, "Set", 10, row2, half, btnH, true)
+	local rainbowBtn = miniButton(body, "Rainbow", 16 + half, row2, half, btnH, false)
 
 	resetBtn.button.Activated:Connect(function()
 		if rainbowEnabled then return end
@@ -1943,9 +2573,10 @@ local function createColorPickerWindow(option)
 		rainbowEnabled = not rainbowEnabled
 		if rainbowEnabled then
 			rainbowLoop = runService.Heartbeat:Connect(function()
-				option:SetColor(chromaColor)
-				rainbowBtn.tint = chromaColor
-				rainbowBtn.label.TextColor3 = chromaColor
+				local c = chroma()
+				option:SetColor(c)
+				rainbowBtn.tint = c
+				rainbowBtn.label.TextColor3 = c
 			end)
 		else
 			if rainbowLoop then
@@ -1981,9 +2612,10 @@ local function createColor(option, parent, holder)
 	})
 	corner(option.main, 8)
 
+	local icon, shift = rowIcon(option, option.main, 10, 0.5, 0)
 	local label = library:Create("TextLabel", {
-		Position = UDim2.new(0, 10, 0, 0),
-		Size = UDim2.new(1, -62, 1, 0),
+		Position = UDim2.new(0, 10 + shift, 0, 0),
+		Size = UDim2.new(1, -62 - shift, 1, 0),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 13,
@@ -2006,6 +2638,7 @@ local function createColor(option, parent, holder)
 		option.main.BackgroundTransparency = c01(mix(1, 0.94, hoverV))
 		option.swatchStroke.Color = theme.Fill:Lerp(theme.Accent, c01(openV))
 		option.swatchStroke.Transparency = c01(mix(mix(0.8, 0.5, hoverV), 0, c01(openV)))
+		paintIcon(icon, theme.SubText:Lerp(theme.Text, c01(math.max(hoverV, openV))))
 	end
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
 	local openM = motor(0, function(v) openV = v; paint() end, 22, 1)
@@ -2074,6 +2707,7 @@ end
 local function getFnctions(parent)
 	function parent:AddLabel(option)
 		option = typeof(option) == "table" and option or {}
+		option.icon = option.icon or option.Icon
 		option.text = tostring(option.text)
 		option.type = "label"
 		option.position = #self.options
@@ -2091,6 +2725,7 @@ local function getFnctions(parent)
 
 	function parent:AddToggle(option)
 		option = typeof(option) == "table" and option or {}
+		option.icon = option.icon or option.Icon
 		option.text = tostring(option.text)
 		option.state = typeof(option.state) == "boolean" and option.state or false
 		option.callback = typeof(option.callback) == "function" and option.callback or function() end
@@ -2105,6 +2740,7 @@ local function getFnctions(parent)
 
 	function parent:AddButton(option)
 		option = typeof(option) == "table" and option or {}
+		option.icon = option.icon or option.Icon
 		option.text = tostring(option.text)
 		option.callback = typeof(option.callback) == "function" and option.callback or function() end
 		option.type = "button"
@@ -2117,6 +2753,7 @@ local function getFnctions(parent)
 
 	function parent:AddBind(option)
 		option = typeof(option) == "table" and option or {}
+		option.icon = option.icon or option.Icon
 		option.text = tostring(option.text)
 		option.key = (option.key and option.key.Name) or option.key or "F"
 		option.hold = typeof(option.hold) == "boolean" and option.hold or false
@@ -2132,6 +2769,7 @@ local function getFnctions(parent)
 
 	function parent:AddSlider(option)
 		option = typeof(option) == "table" and option or {}
+		option.icon = option.icon or option.Icon
 		option.text = tostring(option.text)
 		option.min = typeof(option.min) == "number" and option.min or 0
 		option.max = typeof(option.max) == "number" and option.max or 0
@@ -2151,6 +2789,7 @@ local function getFnctions(parent)
 
 	function parent:AddList(option)
 		option = typeof(option) == "table" and option or {}
+		option.icon = option.icon or option.Icon
 		option.text = tostring(option.text)
 		option.values = typeof(option.values) == "table" and option.values or {}
 		option.value = tostring(option.value or option.values[1] or "")
@@ -2167,6 +2806,7 @@ local function getFnctions(parent)
 
 	function parent:AddBox(option)
 		option = typeof(option) == "table" and option or {}
+		option.icon = option.icon or option.Icon
 		option.text = tostring(option.text)
 		option.value = tostring(option.value or "")
 		option.callback = typeof(option.callback) == "function" and option.callback or function() end
@@ -2181,6 +2821,7 @@ local function getFnctions(parent)
 
 	function parent:AddColor(option)
 		option = typeof(option) == "table" and option or {}
+		option.icon = option.icon or option.Icon
 		option.text = tostring(option.text)
 		option.color = typeof(option.color) == "table" and Color3.new(tonumber(option.color[1]), tonumber(option.color[2]), tonumber(option.color[3])) or option.color or Color3.new(1, 1, 1)
 		option.callback = typeof(option.callback) == "function" and option.callback or function() end
@@ -2194,9 +2835,14 @@ local function getFnctions(parent)
 		return option
 	end
 
-	function parent:AddFolder(title)
+	function parent:AddFolder(title, icon)
+		if type(title) == "table" then
+			icon = icon or title.Icon or title.icon
+			title = title.Title or title.title
+		end
 		local option = {}
 		option.title = tostring(title)
+		option.icon = icon
 		option.options = {}
 		option.open = false
 		option.type = "folder"
@@ -2215,8 +2861,12 @@ local function getFnctions(parent)
 	end
 end
 
-function library:CreateWindow(title)
-	local window = {title = tostring(title), options = {}, open = true, canInit = true, init = false, position = #self.windows}
+function library:CreateWindow(title, icon)
+	if type(title) == "table" then
+		icon = icon or title.Icon or title.icon
+		title = title.Title or title.title
+	end
+	local window = {title = tostring(title), icon = icon, options = {}, open = true, canInit = true, init = false, position = #self.windows}
 	getFnctions(window)
 
 	table.insert(library.windows, window)
@@ -2229,7 +2879,7 @@ function library:Notify(info, duration)
 	if type(info) ~= "table" then
 		info = {Content = tostring(info), Duration = duration}
 	end
-	if not self.base then
+	if not self.root then
 		self.pendingNotify = self.pendingNotify or {}
 		table.insert(self.pendingNotify, info)
 		return
@@ -2239,27 +2889,45 @@ function library:Notify(info, duration)
 	local content = info.Content or info.Description or info.Text or info.content or ""
 	local lifetime = tonumber(info.Duration or info.Time or info.duration) or 4
 
+	--icon thông báo: info.Icon, hoặc info.Type = "success" | "error" | "warning" | "info"
+	local kinds = {
+		success = {{"lucide:circle-check", "lucide:check-circle"}, Color3.fromRGB(46, 204, 133)},
+		error = {{"lucide:circle-x", "lucide:x-circle"}, Color3.fromRGB(255, 65, 65)},
+		warning = {{"lucide:triangle-alert", "lucide:alert-triangle"}, Color3.fromRGB(255, 190, 70)},
+		info = {{"lucide:info"}, theme.Text},
+	}
+	local preset = kinds[string.lower(tostring(info.Type or info.type or ""))]
+	local iconName = resolveIcon(info.Icon or info.icon or (preset and preset[1]))
+	local iconColor = info.IconColor or info.iconColor or (preset and preset[2]) or theme.Text
+	local iconShift = iconName and 28 or 0
+
+	--bề rộng thông báo co theo màn hình; cảm ứng đặt ở trên để khỏi đè lên nút nhảy / điều khiển
+	local nw = math.max(180, math.min(NOTIFY_W, screenSize().X - 24))
 	if not self.notifyHolder then
+		local pos = tostring(self.notifyPosition or (TOUCH and "TopRight" or "BottomRight"))
+		local atTop = string.find(pos, "Top") ~= nil
 		self.notifyHolder = library:Create("Frame", {
 			Name = "Notifications",
-			AnchorPoint = Vector2.new(1, 1),
-			Position = UDim2.new(1, -16, 1, -16),
-			Size = UDim2.new(0, NOTIFY_W, 1, -32),
+			AnchorPoint = Vector2.new(1, atTop and 0 or 1),
+			Position = atTop and UDim2.new(1, -16, 0, 16) or UDim2.new(1, -16, 1, -16),
+			Size = UDim2.new(0, nw, 1, -32),
 			BackgroundTransparency = 1,
 			ZIndex = POPUP_Z + 20,
-			Parent = self.base
+			Parent = self.root
 		})
 		library:Create("UIListLayout", {
 			Padding = UDim.new(0, 8),
 			SortOrder = Enum.SortOrder.LayoutOrder,
-			VerticalAlignment = Enum.VerticalAlignment.Bottom,
+			VerticalAlignment = atTop and Enum.VerticalAlignment.Top or Enum.VerticalAlignment.Bottom,
 			Parent = self.notifyHolder
 		})
 		self.notifyCount = 0
+		self.activeToasts = {}
 	end
+	self.notifyHolder.Size = UDim2.new(0, nw, 1, -32)
 	self.notifyCount = self.notifyCount + 1
 
-	local innerW = NOTIFY_W - 32
+	local innerW = nw - 32 - iconShift
 	local titleH = title and 18 or 0
 	local contentH = content ~= "" and textService:GetTextSize(content, 12, Enum.Font.GothamMedium, Vector2.new(innerW, 1000)).Y or 0
 	local gap = (title and content ~= "") and 3 or 0
@@ -2290,8 +2958,8 @@ function library:Notify(info, duration)
 	local y = 14
 	if title then
 		library:Create("TextLabel", {
-			Position = UDim2.new(0, 16, 0, y),
-			Size = UDim2.new(1, -32, 0, 18),
+			Position = UDim2.new(0, 16 + iconShift, 0, y),
+			Size = UDim2.new(1, -32 - iconShift, 0, 18),
 			BackgroundTransparency = 1,
 			Text = tostring(title),
 			TextSize = 13,
@@ -2304,8 +2972,8 @@ function library:Notify(info, duration)
 	end
 	if content ~= "" then
 		library:Create("TextLabel", {
-			Position = UDim2.new(0, 16, 0, y),
-			Size = UDim2.new(1, -32, 0, contentH),
+			Position = UDim2.new(0, 16 + iconShift, 0, y),
+			Size = UDim2.new(1, -32 - iconShift, 0, contentH),
 			BackgroundTransparency = 1,
 			Text = tostring(content),
 			TextSize = 12,
@@ -2315,6 +2983,14 @@ function library:Notify(info, duration)
 			TextYAlignment = Enum.TextYAlignment.Top,
 			Parent = toast
 		})
+	end
+
+	if iconName then
+		local notifyIcon = createIcon(toast, iconName, title and 18 or 16, iconColor)
+		if notifyIcon then
+			notifyIcon.holder.AnchorPoint = Vector2.new(0, 0)
+			notifyIcon.holder.Position = UDim2.new(0, 16, 0, title and 14 or 13)
+		end
 	end
 
 	--thanh thời gian chạy ngắn dần
@@ -2332,6 +3008,12 @@ function library:Notify(info, duration)
 	local function dismiss()
 		if closed then return end
 		closed = true
+		for i, fn in ipairs(self.activeToasts or {}) do
+			if fn == dismiss then
+				table.remove(self.activeToasts, i)
+				break
+			end
+		end
 		slideM:Goal(340)
 		task.delay(0.45, function()
 			wrapper:Destroy()
@@ -2343,24 +3025,42 @@ function library:Notify(info, duration)
 	task.delay(lifetime, dismiss)
 	toast.Activated:Connect(dismiss)
 
+	--giới hạn số thông báo hiện cùng lúc (màn hình nhỏ thì ít hơn)
+	local list = self.activeToasts
+	list[#list + 1] = dismiss
+	while #list > (TOUCH and 3 or 6) do
+		table.remove(list, 1)()
+	end
+
 	return {Close = dismiss}
 end
 
 --Nút tròn bật / tắt UI trên điện thoại (kéo được)
+local function clampMobileButton()
+	local btn = library.mobileGui
+	if not btn then return end
+	local half = (TOUCH and 48 or 44) / 2
+	local screen = screenSize()
+	local p = btn.Position
+	btn.Position = UDim2.new(0, math.clamp(p.X.Offset, half, math.max(half, screen.X - half)), 0, math.clamp(p.Y.Offset, half, math.max(half, screen.Y - half)))
+end
+
 local function createMobileButton()
-	if library.mobileGui or not library.base then return end
+	if library.mobileGui or not library.root then return end
+	local size = TOUCH and 48 or 44
 	local btn = library:Create("TextButton", {
 		Name = "MobileToggle",
 		ZIndex = POPUP_Z - 1,
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0, 36, 0, 90),
-		Size = UDim2.new(0, 44, 0, 44),
+		Position = UDim2.new(0, START_X + 16, 0, 90),
+		Size = UDim2.new(0, size, 0, size),
 		BackgroundColor3 = theme.Header,
-		Parent = library.base
+		Parent = library.root
 	})
-	corner(btn, 22)
+	corner(btn, size / 2)
 	stroke(btn, theme.Fill, 1, 0.8)
-	for i = -1, 1 do
+	local menuIcon = createIcon(btn, {"lucide:menu", "lucide:align-justify"}, 22, theme.Text)
+	for i = -1, menuIcon and -2 or 1 do --có icon thì bỏ 3 thanh vẽ tay
 		local bar = library:Create("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.new(0.5, 0, 0.5, i * 5),
@@ -2371,6 +3071,7 @@ local function createMobileButton()
 		corner(bar, 1)
 	end
 	library.mobileGui = btn
+	clampMobileButton()
 
 	local startInput, startMouse, startPosV, moved
 	btn.InputBegan:Connect(function(input)
@@ -2381,20 +3082,21 @@ local function createMobileButton()
 			moved = false
 		end
 	end)
-	inputService.InputChanged:Connect(function(input)
+	bind(inputService.InputChanged, function(input)
 		if not startInput then return end
 		if input.UserInputType == moveInput or (input.UserInputType == touchInput and input == startInput) then
-			local d = input.Position - startMouse
-			if d.Magnitude > 6 then
+			local d = (input.Position - startMouse) / library.uiScale
+			if d.Magnitude > (TOUCH and 10 or 6) then
 				moved = true
 			end
 			if moved then
 				local screen = screenSize()
-				btn.Position = UDim2.new(0, math.clamp(startPosV.X.Offset + d.X, 22, math.max(22, screen.X - 22)), 0, math.clamp(startPosV.Y.Offset + d.Y, 22, math.max(22, screen.Y - 22)))
+				local half = size / 2
+				btn.Position = UDim2.new(0, math.clamp(startPosV.X.Offset + d.X, half, math.max(half, screen.X - half)), 0, math.clamp(startPosV.Y.Offset + d.Y, half, math.max(half, screen.Y - half)))
 			end
 		end
 	end)
-	inputService.InputEnded:Connect(function(input)
+	bind(inputService.InputEnded, function(input)
 		if startInput and isPress(input) then
 			if not moved then
 				library:Close()
@@ -2404,11 +3106,133 @@ local function createMobileButton()
 	end)
 end
 
+--Bàn phím ảo: đẩy cả UI lên khi ô nhập đang focus nằm dưới bàn phím
+local function avoidKeyboard()
+	if not library.root then return end
+	local shift = 0
+	pcall(function()
+		local box = inputService:GetFocusedTextBox()
+		if box and inputService.OnScreenKeyboardVisible and library.base and box:IsDescendantOf(library.base) then
+			local screenH = physicalSize().Y
+			local inset = guiService:GetGuiInset().Y
+			local kbTop = inputService.OnScreenKeyboardPosition.Y
+			if kbTop <= 0 or kbTop >= screenH + inset then
+				kbTop = (screenH + inset) * 0.5 --không đọc được vị trí bàn phím: coi như che nửa dưới màn hình
+			end
+			local current = -library.root.Position.Y.Offset
+			local bottom = box.AbsolutePosition.Y + current + box.AbsoluteSize.Y + inset + 14
+			shift = math.clamp(bottom - kbTop, 0, screenH * 0.7)
+		end
+	end)
+	if math.abs(shift - (library.kbShift or 0)) < 1 then return end
+	library.kbShift = shift
+	tween(library.root, 0.2, {Position = UDim2.fromOffset(0, -shift)})
+end
+
+--Tính lại co giãn + vị trí khi màn hình đổi kích thước (xoay màn hình, kéo cửa sổ, đổi độ phân giải)
+function library:Relayout()
+	if not self.base or not self.root then return end
+	if self.activePopup then
+		self.activePopup:Close()
+	end
+	hideTip()
+	applyScale()
+	local screen = screenSize()
+	for _, window in next, self.windows do
+		if window.main then
+			if window.refreshLayout then
+				window.refreshLayout()
+			end
+			if window.moved then
+				local p = window.main.Position
+				window.main.Position = UDim2.new(p.X.Scale, math.clamp(p.X.Offset, 0, math.max(0, screen.X - WIDTH)), p.Y.Scale, math.clamp(p.Y.Offset, 0, math.max(0, screen.Y - HEADER_H)))
+			else
+				window.main.Position = UDim2.fromOffset(windowSlot(window.position or 0))
+			end
+		end
+	end
+	clampMobileButton()
+	avoidKeyboard()
+end
+
+--Xếp lại toàn bộ window theo vị trí mặc định (bỏ vị trí người dùng đã kéo)
+function library:Arrange()
+	for _, window in next, self.windows do
+		window.moved = false
+	end
+	self:Relayout()
+end
+
+--library:SetScale("auto") hoặc library:SetScale(1.25)
+function library:SetScale(value)
+	if type(value) == "number" then
+		self.scaleSetting = math.clamp(value, 0.4, 4)
+	else
+		self.scaleSetting = "auto"
+	end
+	if self.base then
+		self:Relayout()
+	end
+end
+
+local relayoutToken = 0
+local function scheduleRelayout()
+	relayoutToken = relayoutToken + 1
+	local token = relayoutToken
+	task.delay(0.08, function()
+		if token == relayoutToken and library.base then
+			library:Relayout()
+		end
+	end)
+end
+
+local function hookDeviceEvents()
+	bind(library.base:GetPropertyChangedSignal("AbsoluteSize"), scheduleRelayout)
+	local function hookCamera()
+		local cam = workspace.CurrentCamera
+		if cam then
+			bind(cam:GetPropertyChangedSignal("ViewportSize"), scheduleRelayout)
+		end
+	end
+	hookCamera()
+	bind(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+		hookCamera()
+		scheduleRelayout()
+	end)
+	bind(inputService.TextBoxFocused, function()
+		task.delay(0.3, avoidKeyboard)
+	end)
+	bind(inputService.TextBoxFocusReleased, function()
+		task.delay(0.05, avoidKeyboard)
+	end)
+	pcall(function()
+		bind(inputService:GetPropertyChangedSignal("OnScreenKeyboardVisible"), function()
+			task.delay(0.2, avoidKeyboard)
+		end)
+	end)
+end
+
 function library:Init()
+	local first = not self.base
+	if first then
+		self.device = self.device or detectDevice()
+		if self.touch == nil then
+			self.touch = detectTouch()
+		end
+		TOUCH = self.touch
+		applyMetrics()
+		if self.lite == nil then
+			self.lite = self.device == "Phone"
+		end
+	end
+
 	self.base = self.base or self:Create("ScreenGui")
 	self.base.Name = "ToraScript"
 	self.base.ResetOnSpawn = false
 	self.base.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	pcall(function()
+		self.base.DisplayOrder = 999
+	end)
 
 	local container
 	if syn and syn.protect_gui then
@@ -2428,23 +3252,41 @@ function library:Init()
 		self.base.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 	end
 
+	--mọi thứ nằm trong root; root được UIScale co giãn theo màn hình
+	self.root = self.root or self:Create("Frame", {
+		Name = "Root",
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		Parent = self.base
+	})
+	self.scaleObj = self.scaleObj or self:Create("UIScale", {Parent = self.root})
+
 	--điểm gốc để tính vị trí popup, không phụ thuộc vào GuiInset
 	self.origin = self.origin or self:Create("Frame", {
 		Name = "Origin",
 		Size = UDim2.new(0, 0, 0, 0),
 		BackgroundTransparency = 1,
-		Parent = self.base
+		Parent = self.root
 	})
+
+	applyScale()
+	if first then
+		hookDeviceEvents()
+	end
 
 	for _, window in next, self.windows do
 		if window.canInit and not window.init then
 			window.init = true
-			createOptionHolder(window.title, self.base, window)
+			createOptionHolder(window.title, self.root, window)
 			loadOptions(window)
 		end
 	end
 
-	if self.mobileButton == true or (self.mobileButton == nil and isMobile) then
+	local wantButton = self.mobileButton
+	if wantButton == nil then
+		wantButton = self.device == "Phone" or self.device == "Tablet"
+	end
+	if wantButton then
 		createMobileButton()
 	end
 
@@ -2486,17 +3328,34 @@ function library:Close()
 	end
 end
 
+--Huỷ hoàn toàn: gỡ UI và ngắt mọi kết nối. Muốn dùng lại thì chạy lại script để tạo library mới.
 function library:Destroy()
 	if self.activePopup then
-		self.activePopup:Close()
+		pcall(function()
+			self.activePopup:Close()
+		end)
+	end
+	for _, c in ipairs(connections) do
+		pcall(function()
+			c:Disconnect()
+		end)
+	end
+	for i = #connections, 1, -1 do
+		connections[i] = nil
+	end
+	for s in next, springs do
+		springs[s] = nil
 	end
 	if self.base then
 		self.base:Destroy()
 	end
+	tipState.frame, tipState.label = nil, nil
+	self.base, self.root, self.scaleObj, self.origin = nil, nil, nil, nil
+	self.mobileGui, self.notifyHolder, self.activePopup = nil, nil, nil
 end
 
 --Đóng popup khi bấm ra ngoài
-inputService.InputBegan:Connect(function(input)
+bind(inputService.InputBegan, function(input)
 	if isPress(input) and library.activePopup then
 		local popup = library.activePopup
 		local pos = input.Position
@@ -2508,15 +3367,25 @@ inputService.InputBegan:Connect(function(input)
 	end
 end)
 
+--Phím bật / tắt UI (đặt library.toggleKey = Enum.KeyCode.RightShift)
+bind(inputService.InputBegan, function(input, processed)
+	local key = library.toggleKey
+	if not key or processed then return end
+	local name = typeof(key) == "EnumItem" and key.Name or tostring(key)
+	if input.KeyCode.Name == name then
+		library:Close()
+	end
+end)
+
 --Kéo window
-inputService.InputChanged:Connect(function(input)
+bind(inputService.InputChanged, function(input)
 	if not dragging then return end
 	if input.UserInputType == moveInput or (input.UserInputType == touchInput and input == dragInput) then
 		update(input)
 	end
 end)
 
-inputService.InputEnded:Connect(function(input)
+bind(inputService.InputEnded, function(input)
 	if dragging and isPress(input) then
 		dragging = false
 		dragInput = nil
@@ -2528,7 +3397,7 @@ task.spawn(function()
 	task.wait(1)
 	pcall(function()
 		local VirtualUser = game:GetService("VirtualUser")
-		game:GetService("Players").LocalPlayer.Idled:Connect(function()
+		bind(game:GetService("Players").LocalPlayer.Idled, function()
 			VirtualUser:CaptureController()
 			VirtualUser:ClickButton2(Vector2.new())
 		end)

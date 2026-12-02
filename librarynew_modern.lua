@@ -572,7 +572,8 @@ end
 local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 	local size = subHolder and FOLDER_H or HEADER_H
 	local padY = subHolder and 8 or 14
-	local card, header, titleLabel
+	local hasContent = #parentTable.options > 0
+	local card, header, titleLabel, cover, hairline
 
 	if subHolder then
 		parentTable.main = library:Create("Frame", {
@@ -618,18 +619,22 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			Parent = card
 		})
 		corner(header, 12)
-		--che góc bo phía dưới của header
-		library:Create("Frame", {
+		--phần che góc bo phía dưới của header. Roblox không cắt ClipsDescendants theo UICorner,
+		--nên chỉ hiện khi window đang mở và có nội dung (lúc đó đáy header nằm giữa card).
+		cover = library:Create("Frame", {
 			Position = UDim2.new(0, 0, 0.5, 0),
 			Size = UDim2.new(1, 0, 0.5, 0),
 			BackgroundColor3 = theme.Header,
+			Visible = hasContent and parentTable.open,
 			Parent = header
 		})
-		--đường kẻ chân header: nét nhấn duy nhất, mờ dần sang phải
-		local hairline = library:Create("Frame", {
-			Position = UDim2.new(0, 0, 1, -1),
-			Size = UDim2.new(1, 0, 0, 1),
+		parentTable.cover = cover
+		--đường kẻ chân header: nét nhấn duy nhất, mờ dần sang phải. Thụt vào 14px để không chạm góc bo.
+		hairline = library:Create("Frame", {
+			Position = UDim2.new(0, 14, 1, -1),
+			Size = UDim2.new(1, -28, 0, 1),
 			BackgroundColor3 = Color3.new(1, 1, 1),
+			BackgroundTransparency = 1,
 			Parent = header
 		})
 		local hairGradient = accentGradient(hairline, 0)
@@ -645,7 +650,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 
 	titleLabel = library:Create("TextLabel", {
 		Position = UDim2.new(0, subHolder and 12 or 16, 0, 0),
-		Size = UDim2.new(1, -52, 1, 0),
+		Size = UDim2.new(1, -58, 1, 0),
 		BackgroundTransparency = 1,
 		Text = holderTitle,
 		TextSize = subHolder and 12 or 14,
@@ -656,14 +661,27 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		Parent = header
 	})
 
-	local chevronBox = library:Create("Frame", {
+	--nút chevron tròn, sáng lên khi rê chuột vào header; ẩn nếu window / folder chưa có gì để thu gọn
+	local chevBtn = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(1, -20, 0.5, 0),
-		Size = UDim2.new(0, 20, 0, 20),
+		Position = UDim2.new(1, -22, 0.5, 0),
+		Size = UDim2.new(0, 28, 0, 28),
+		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = 1,
+		Visible = hasContent,
 		Parent = header
 	})
-	local chevron = createChevron(chevronBox, 12, theme.SubText)
+	corner(chevBtn, 14)
+	local chevron = createChevron(chevBtn, 12, theme.SubText)
+	parentTable.chevBtn = chevBtn
+
+	local headHoverM = motor(0, function(v)
+		chevBtn.BackgroundTransparency = c01(mix(1, 0.92, v))
+		paintChevron(chevron, theme.SubText:Lerp(theme.Text, c01(v)))
+	end, 22, 1)
+	interact(header, function(h)
+		headHoverM:Goal(h and 1 or 0)
+	end)
 
 	local openM = motor(parentTable.open and 1 or 0, function(v)
 		chevron.holder.Rotation = -90 * (1 - v)
@@ -732,9 +750,35 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 	end
 	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(refreshLayout)
 
+	--đường kẻ + phần che góc của header theo trạng thái mở / thu gọn
+	local hairM, coverToken
+	coverToken = 0
+	if not subHolder then
+		hairM = motor((hasContent and parentTable.open) and 1 or 0, function(v)
+			hairline.BackgroundTransparency = c01(1 - v)
+		end, 20, 1)
+	end
+	local function setChrome(expanded)
+		if subHolder then return end
+		coverToken = coverToken + 1
+		local token = coverToken
+		hairM:Goal(expanded and 1 or 0)
+		if expanded then
+			cover.Visible = true
+		else
+			task.delay(0.1, function()
+				if token == coverToken then
+					cover.Visible = false
+				end
+			end)
+		end
+	end
+
 	local function setOpen(state)
+		if not hasContent then return end
 		parentTable.open = state
 		openM:Goal(state and 1 or 0)
+		setChrome(state)
 		local h = targetHeight()
 		tween(parentTable.main, 0.28, {Size = subHolder and UDim2.new(1, 0, 0, h) or UDim2.new(0, WIDTH, 0, h)})
 	end
@@ -2275,12 +2319,13 @@ function library:Notify(info, duration)
 
 	--thanh thời gian chạy ngắn dần
 	local bar = library:Create("Frame", {
-		Position = UDim2.new(0, 0, 1, -3),
-		Size = UDim2.new(1, 0, 0, 3),
+		Position = UDim2.new(0, 16, 1, -7),
+		Size = UDim2.new(1, -32, 0, 2),
 		BackgroundColor3 = theme.Accent,
 		BackgroundTransparency = 0.25,
 		Parent = toast
 	})
+	corner(bar, 1)
 
 	local closed = false
 	local slideM
@@ -2294,7 +2339,7 @@ function library:Notify(info, duration)
 	end
 	slideM = motor(340, function(v) slide.Position = UDim2.new(0, v, 0, 0) end, 14, 0.85)
 	slideM:Goal(0)
-	tween(bar, lifetime, {Size = UDim2.new(0, 0, 0, 3)}, Enum.EasingStyle.Linear)
+	tween(bar, lifetime, {Size = UDim2.new(0, 0, 0, 2)}, Enum.EasingStyle.Linear)
 	task.delay(lifetime, dismiss)
 	toast.Activated:Connect(dismiss)
 

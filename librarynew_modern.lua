@@ -1,5 +1,5 @@
 --[[
-	Tora UI Library - bản thiết kế lại (đen trắng, hiện đại)
+	Tora UI Library - v2 (đen trắng, hiện đại)
 
 	API giữ nguyên như bản gốc:
 		local window = library:CreateWindow("Title")
@@ -8,12 +8,18 @@
 		library:Close()          -- ẩn / hiện toàn bộ UI
 		library.flags
 
-	Mới:
-		library.theme            -- bảng màu (sửa trước khi Init nếu muốn)
-		library:SetAccent(c)     -- c là Color3 hoặc tên trong library.themes ("White", "Crimson", ...)
+	Mới trong v2:
+		window:AddDivider()                       -- đường kẻ phân nhóm
+		AddToggle({... tooltip = "mô tả"})        -- tooltip khi rê chuột (mọi loại control đều dùng được)
+		library:Notify({Title = "", Content = "", Duration = 4})   -- thông báo góc phải dưới
+		library:SetAccent(c)                      -- c là Color3 hoặc tên trong library.themes
+		library:SetTransparency(0..0.5)           -- độ trong suốt của window
+		library.mobileButton = true / false       -- nút tròn bật/tắt UI (mặc định tự bật trên điện thoại)
+		library:Destroy()
+		library.theme                             -- bảng màu / độ trong suốt
 ]]
 
-local library = {flags = {}, windows = {}, open = true, zIndex = 1}
+local library = {flags = {}, windows = {}, open = true, zIndex = 1, mobileButton = nil}
 
 --Services
 local runService = game:GetService("RunService")
@@ -26,15 +32,20 @@ local moveInput = Enum.UserInputType.MouseMovement
 
 --Layout
 local isMobile = inputService.TouchEnabled and not inputService.KeyboardEnabled
-local WIDTH = isMobile and 224 or 244
+local WIDTH = isMobile and 228 or 248
 local GAP = 14
 local START_X, START_Y = 20, 20
-local HEADER_H = 42
+local HEADER_H = 44
 local FOLDER_H = 34
-local ROW_H = 34
+local ROW_H = 36
+local BUTTON_H = 38
+local FIELD_H = 48
 local POPUP_Z = 10000
+local NOTIFY_W = 284
 
 --Theme (đen trắng)
+--Các control là lớp phủ trắng trong suốt trên nền đen (giống cách Fluent xếp lớp),
+--nên hover / viền / trạng thái đều suy ra từ cùng một màu.
 library.themes = {
 	White = Color3.fromRGB(255, 255, 255),
 	Silver = Color3.fromRGB(190, 190, 190),
@@ -44,18 +55,19 @@ library.themes = {
 }
 
 local theme = {
-	Background = Color3.fromRGB(10, 10, 10),
-	Header = Color3.fromRGB(16, 16, 16),
-	Folder = Color3.fromRGB(14, 14, 14),
-	Element = Color3.fromRGB(23, 23, 23),
-	ElementHover = Color3.fromRGB(33, 33, 33),
-	Track = Color3.fromRGB(38, 38, 38),
-	Stroke = Color3.fromRGB(40, 40, 40),
-	StrokeHover = Color3.fromRGB(80, 80, 80),
-	Muted = Color3.fromRGB(100, 100, 100),
-	SubText = Color3.fromRGB(145, 145, 145),
-	Dim = Color3.fromRGB(190, 190, 190),
+	Background = Color3.fromRGB(9, 9, 9),
+	Header = Color3.fromRGB(15, 15, 15),
+	Fill = Color3.new(1, 1, 1),
 	Text = Color3.fromRGB(242, 242, 242),
+	SubText = Color3.fromRGB(138, 138, 138),
+	Dim = Color3.fromRGB(188, 188, 188),
+	Muted = Color3.fromRGB(92, 92, 92),
+	FillAlpha = 0.93,
+	FillHover = 0.87,
+	FillPress = 0.80,
+	LineAlpha = 0.90,
+	LineHover = 0.74,
+	WindowTransparency = 0.03,
 }
 library.theme = theme
 
@@ -103,6 +115,14 @@ local function keyCheck(x, x1)
 	end
 end
 
+local function mix(a, b, t)
+	return a + (b - a) * t
+end
+
+local function c01(t)
+	return t < 0 and 0 or (t > 1 and 1 or t)
+end
+
 local function isPress(input)
 	local t = input.UserInputType
 	return t == ui or t == touchInput
@@ -127,11 +147,62 @@ local function update(input)
 	dragObject:TweenPosition(UDim2.new(startPos.X.Scale, x, startPos.Y.Scale, y), "Out", "Quint", 0.1, true)
 end
 
+--Theme helpers
+local refreshers = {}
+local function onTheme(fn)
+	table.insert(refreshers, fn)
+	return fn
+end
+
+--Motor: một giá trị số chạy theo lò xo, mỗi bước gọi apply(v). Có thể bị ngắt giữa chừng
+--(hover / nhấn / thả liên tục vẫn mượt) - cảm giác như Fluent dùng Flipper.
+local springs = {}
+
+local function stepSprings(dt)
+	dt = math.min(dt, 1 / 20)
+	local h = dt / 4
+	for s in next, springs do
+		local w = s.w
+		for _ = 1, 4 do
+			local acc = w * w * (s.goal - s.pos) - 2 * s.d * w * s.vel
+			s.vel = s.vel + acc * h
+			s.pos = s.pos + s.vel * h
+		end
+		if math.abs(s.goal - s.pos) < 5e-4 and math.abs(s.vel) < 5e-3 then
+			s.pos, s.vel = s.goal, 0
+			springs[s] = nil
+		end
+		if not pcall(s.apply, s.pos) then
+			springs[s] = nil
+		end
+	end
+end
+
+local function motor(initial, apply, frequency, damping)
+	local m = {pos = initial, vel = 0, goal = initial, w = frequency or 18, d = damping or 1, apply = apply}
+	function m:Goal(v)
+		if v == self.goal then return end
+		self.goal = v
+		springs[self] = true
+	end
+	function m:Snap(v)
+		self.pos, self.goal, self.vel = v, v, 0
+		springs[self] = nil
+		self.apply(v)
+	end
+	table.insert(refreshers, function() m.apply(m.pos) end)
+	apply(initial)
+	return m
+end
+
 --From: https://devforum.roblox.com/t/how-to-create-a-simple-rainbow-effect-using-tweenService/221849/2
 local chromaColor = Color3.fromRGB(255, 0, 0)
 local rainbowTime = 5
-runService.Heartbeat:Connect(function()
+runService.Heartbeat:Connect(function(dt)
 	chromaColor = Color3.fromHSV(tick() % rainbowTime / rainbowTime, 1, 1)
+	if next(springs) then
+		stepSprings(dt or 1 / 60)
+	end
 end)
 
 function library:Create(class, properties)
@@ -161,13 +232,6 @@ function library:Create(class, properties)
 	return inst
 end
 
---Theme helpers
-local refreshers = {}
-local function onTheme(fn)
-	table.insert(refreshers, fn)
-	return fn
-end
-
 local function accentSeq()
 	return ColorSequence.new(theme.Accent, theme.Accent2)
 end
@@ -183,6 +247,13 @@ function library:SetAccent(color)
 	end
 end
 
+function library:SetTransparency(value)
+	theme.WindowTransparency = math.clamp(tonumber(value) or 0, 0, 0.6)
+	for _, fn in next, refreshers do
+		pcall(fn)
+	end
+end
+
 --UI helpers
 local function corner(parent, radius)
 	return library:Create("UICorner", {CornerRadius = UDim.new(0, radius), Parent = parent})
@@ -190,9 +261,9 @@ end
 
 local function stroke(parent, color, thickness, transparency)
 	return library:Create("UIStroke", {
-		Color = color or theme.Stroke,
+		Color = color or theme.Fill,
 		Thickness = thickness or 1,
-		Transparency = transparency or 0,
+		Transparency = transparency or theme.LineAlpha,
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		Parent = parent
 	})
@@ -212,6 +283,30 @@ local function accentGradient(parent, rotation)
 	local g = library:Create("UIGradient", {Color = accentSeq(), Rotation = rotation or 0, Parent = parent})
 	onTheme(function() g.Color = accentSeq() end)
 	return g
+end
+
+--Theo dõi hover / nhấn của một GuiObject
+local function interact(gui, handler)
+	local hover, down = false, false
+	gui.InputBegan:Connect(function(input)
+		if input.UserInputType == moveInput then
+			hover = true
+			handler(hover, down)
+		elseif isPress(input) then
+			down = true
+			handler(hover, down)
+		end
+	end)
+	gui.InputEnded:Connect(function(input)
+		if input.UserInputType == moveInput then
+			hover = false
+			down = false
+			handler(hover, down)
+		elseif isPress(input) then
+			down = false
+			handler(hover, down)
+		end
+	end)
 end
 
 --Mũi tên chevron vẽ bằng 2 thanh xoay (không cần asset). Rotation 0 = hướng xuống.
@@ -241,9 +336,9 @@ local function createChevron(parent, size, color)
 	return {holder = holder, arms = arms}
 end
 
-local function setChevronColor(chevron, color)
+local function paintChevron(chevron, color)
 	for _, arm in ipairs(chevron.arms) do
-		tween(arm, 0.2, {BackgroundColor3 = color})
+		arm.BackgroundColor3 = color
 	end
 end
 
@@ -306,7 +401,7 @@ local function createPopup(w, h)
 		Parent = wrapper
 	})
 	corner(body, 10)
-	stroke(body, theme.Stroke, 1)
+	stroke(body, theme.Fill, 1, 0.88)
 	local scale = library:Create("UIScale", {Scale = 1, Parent = wrapper})
 	return wrapper, body, scale
 end
@@ -348,20 +443,94 @@ local function setupPopup(option, anchor, wrapper, scale, prepare, onState)
 	end
 end
 
+--Tooltip (rê chuột lên control có option.tooltip)
+local tipState = {token = 0}
+
+local function ensureTip()
+	if tipState.frame or not library.base then return end
+	local frame = library:Create("Frame", {
+		ZIndex = POPUP_Z + 5,
+		Size = UDim2.new(0, 100, 0, 26),
+		BackgroundColor3 = theme.Header,
+		Visible = false,
+		Parent = library.base
+	})
+	corner(frame, 6)
+	stroke(frame, theme.Fill, 1, 0.85)
+	tipState.frame = frame
+	tipState.label = library:Create("TextLabel", {
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		TextSize = 12,
+		TextColor3 = theme.Dim,
+		Parent = frame
+	})
+end
+
+local function moveTip(input)
+	local f = tipState.frame
+	if not f or not f.Visible then return end
+	local origin = library.origin and library.origin.AbsolutePosition or Vector2.new(0, 0)
+	local screen = screenSize()
+	local x = math.clamp(input.Position.X - origin.X + 14, 4, math.max(4, screen.X - f.AbsoluteSize.X - 4))
+	local y = math.clamp(input.Position.Y - origin.Y + 18, 4, math.max(4, screen.Y - f.AbsoluteSize.Y - 4))
+	f.Position = UDim2.fromOffset(x, y)
+end
+
+local function hideTip()
+	tipState.token = tipState.token + 1
+	if tipState.frame then
+		tipState.frame.Visible = false
+	end
+end
+
+local function attachTooltip(gui, option)
+	gui.InputBegan:Connect(function(input)
+		if input.UserInputType == moveInput and option.tooltip then
+			tipState.token = tipState.token + 1
+			local token = tipState.token
+			task.delay(0.45, function()
+				if token ~= tipState.token then return end
+				ensureTip()
+				if not tipState.frame then return end
+				local text = tostring(option.tooltip)
+				tipState.label.Text = text
+				local w = textService:GetTextSize(text, 12, Enum.Font.GothamMedium, Vector2.new(260, 1000)).X + 22
+				tipState.frame.Size = UDim2.new(0, w, 0, 26)
+				tipState.frame.Visible = true
+				moveTip(input)
+			end)
+		end
+	end)
+	gui.InputChanged:Connect(function(input)
+		if input.UserInputType == moveInput then
+			moveTip(input)
+		end
+	end)
+	gui.InputEnded:Connect(function(input)
+		if input.UserInputType == moveInput then
+			hideTip()
+		end
+	end)
+end
+
 --Nút nhỏ dùng trong color picker
 local function miniButton(parent, text, x, y, w, h, primary)
+	local hoverV, pressV = 0, 0
+	local ctl = {}
+
 	local btn = library:Create("TextButton", {
 		Position = UDim2.new(0, x, 0, y),
 		Size = UDim2.new(0, w, 0, h),
-		BackgroundColor3 = theme.Element,
+		BackgroundColor3 = theme.Fill,
 		Parent = parent
 	})
 	corner(btn, 7)
-	local btnStroke = stroke(btn, theme.Stroke, 1)
+	local line = stroke(btn, theme.Fill, 1, theme.LineAlpha)
 	local fill = library:Create("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundColor3 = Color3.new(1, 1, 1),
-		BackgroundTransparency = primary and 0 or 1,
+		BackgroundTransparency = 1,
 		Parent = btn
 	})
 	corner(fill, 7)
@@ -372,35 +541,24 @@ local function miniButton(parent, text, x, y, w, h, primary)
 		Text = text,
 		TextSize = 12,
 		Font = Enum.Font.GothamSemibold,
-		TextColor3 = primary and theme.OnAccent or theme.Text,
 		Parent = btn
 	})
-	local hovering = false
-	local function render()
-		if primary then
-			tween(fill, 0.15, {BackgroundTransparency = hovering and 0.12 or 0})
-		else
-			tween(btn, 0.15, {BackgroundColor3 = hovering and theme.ElementHover or theme.Element})
-			tween(btnStroke, 0.15, {Color = hovering and theme.StrokeHover or theme.Stroke})
-		end
+
+	local function paint()
+		btn.BackgroundTransparency = primary and 1 or c01(mix(theme.FillAlpha, theme.FillHover, hoverV))
+		line.Transparency = primary and 1 or c01(mix(theme.LineAlpha, theme.LineHover, hoverV))
+		fill.BackgroundTransparency = primary and c01(mix(0, 0.15, hoverV)) or c01(1 - pressV)
+		label.TextColor3 = ctl.tint or ((primary and theme.OnAccent) or theme.Text:Lerp(theme.OnAccent, c01(pressV)))
 	end
-	onTheme(function()
-		if primary then label.TextColor3 = theme.OnAccent end
-		render()
+	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
+	local pressM = motor(0, function(v) pressV = v; paint() end, 26, 1)
+	interact(btn, function(h, d)
+		hoverM:Goal(h and 1 or 0)
+		pressM:Goal(d and 1 or 0)
 	end)
-	btn.InputBegan:Connect(function(input)
-		if input.UserInputType == moveInput then
-			hovering = true
-			render()
-		end
-	end)
-	btn.InputEnded:Connect(function(input)
-		if input.UserInputType == moveInput then
-			hovering = false
-			render()
-		end
-	end)
-	return btn, label
+
+	ctl.button, ctl.label, ctl.paint = btn, label, paint
+	return ctl
 end
 
 --Khoá cuộn của window khi đang kéo slider (chống cuộn nhầm trên điện thoại)
@@ -420,12 +578,13 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		parentTable.main = library:Create("Frame", {
 			LayoutOrder = parentTable.position,
 			Size = UDim2.new(1, 0, 0, size),
-			BackgroundColor3 = theme.Folder,
+			BackgroundColor3 = theme.Fill,
+			BackgroundTransparency = 0.965,
 			ClipsDescendants = true,
 			Parent = parent
 		})
 		corner(parentTable.main, 8)
-		stroke(parentTable.main, theme.Stroke, 1, 0.3)
+		stroke(parentTable.main, theme.Fill, 1, 0.93)
 		card = parentTable.main
 		header = library:Create("TextButton", {
 			Size = UDim2.new(1, 0, 0, size),
@@ -444,19 +603,21 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			Name = "Card",
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundColor3 = theme.Background,
+			BackgroundTransparency = theme.WindowTransparency,
 			ClipsDescendants = true,
 			Active = true,
 			Parent = parentTable.main
 		})
-		corner(card, 10)
-		stroke(card, theme.Stroke, 1)
+		corner(card, 12)
+		stroke(card, theme.Fill, 1, 0.9)
+		onTheme(function() card.BackgroundTransparency = theme.WindowTransparency end)
 
 		header = library:Create("TextButton", {
 			Size = UDim2.new(1, 0, 0, size),
 			BackgroundColor3 = theme.Header,
 			Parent = card
 		})
-		corner(header, 10)
+		corner(header, 12)
 		--che góc bo phía dưới của header
 		library:Create("Frame", {
 			Position = UDim2.new(0, 0, 0.5, 0),
@@ -472,23 +633,24 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			Parent = header
 		})
 		local hairGradient = accentGradient(hairline, 0)
-		hairGradient.Transparency = NumberSequence.new(0.25, 1)
+		hairGradient.Transparency = NumberSequence.new(0.2, 1)
 
-		--hiệu ứng xuất hiện nhẹ
-		local intro = library:Create("UIScale", {Scale = 0.95, Parent = parentTable.main})
-		task.delay(0.06 * (parentTable.position or 0), function()
-			tween(intro, 0.4, {Scale = 1}, Enum.EasingStyle.Back)
+		--hiệu ứng xuất hiện (và ẩn / hiện khi gọi library:Close)
+		local intro = library:Create("UIScale", {Scale = 0.94, Parent = parentTable.main})
+		parentTable.introM = motor(0.94, function(v) intro.Scale = v end, 14, 0.72)
+		task.delay(0.07 * (parentTable.position or 0), function()
+			parentTable.introM:Goal(1)
 		end)
 	end
 
 	titleLabel = library:Create("TextLabel", {
-		Position = UDim2.new(0, subHolder and 12 or 14, 0, 0),
+		Position = UDim2.new(0, subHolder and 12 or 16, 0, 0),
 		Size = UDim2.new(1, -52, 1, 0),
 		BackgroundTransparency = 1,
 		Text = holderTitle,
 		TextSize = subHolder and 12 or 14,
 		Font = subHolder and Enum.Font.GothamSemibold or Enum.Font.GothamBold,
-		TextColor3 = (subHolder and not parentTable.open) and theme.SubText or theme.Text,
+		TextColor3 = theme.Text,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		Parent = header
@@ -502,7 +664,13 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		Parent = header
 	})
 	local chevron = createChevron(chevronBox, 12, theme.SubText)
-	chevron.holder.Rotation = parentTable.open and 0 or -90
+
+	local openM = motor(parentTable.open and 1 or 0, function(v)
+		chevron.holder.Rotation = -90 * (1 - v)
+		if subHolder then
+			titleLabel.TextColor3 = theme.SubText:Lerp(theme.Text, c01(v))
+		end
+	end, 16, 0.9)
 
 	if subHolder then
 		parentTable.content = library:Create("Frame", {
@@ -519,7 +687,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			BackgroundTransparency = 1,
 			ScrollBarThickness = 3,
 			ScrollBarImageColor3 = theme.Accent,
-			ScrollBarImageTransparency = 0.45,
+			ScrollBarImageTransparency = 0.5,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			ElasticBehavior = Enum.ElasticBehavior.Never,
 			CanvasSize = UDim2.new(0, 0, 0, 0),
@@ -566,12 +734,9 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 
 	local function setOpen(state)
 		parentTable.open = state
-		tween(chevron.holder, 0.22, {Rotation = state and 0 or -90})
-		if subHolder then
-			tween(titleLabel, 0.2, {TextColor3 = state and theme.Text or theme.SubText})
-		end
+		openM:Goal(state and 1 or 0)
 		local h = targetHeight()
-		tween(parentTable.main, 0.25, {Size = subHolder and UDim2.new(1, 0, 0, h) or UDim2.new(0, WIDTH, 0, h)})
+		tween(parentTable.main, 0.28, {Size = subHolder and UDim2.new(1, 0, 0, h) or UDim2.new(0, WIDTH, 0, h)})
 	end
 
 	if subHolder then
@@ -634,6 +799,7 @@ local function createLabel(option, parent)
 	main:GetPropertyChangedSignal("TextBounds"):Connect(fit)
 	fit()
 	onTheme(function() main.TextColor3 = theme.SubText end)
+	attachTooltip(main, option)
 
 	function option:SetText(text)
 		main.Text = tostring(text)
@@ -648,13 +814,30 @@ local function createLabel(option, parent)
 	end})
 end
 
+local function createDivider(option, parent)
+	local main = library:Create("Frame", {
+		LayoutOrder = option.position,
+		Size = UDim2.new(1, 0, 0, 9),
+		BackgroundTransparency = 1,
+		Parent = parent.content
+	})
+	library:Create("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 10, 0.5, 0),
+		Size = UDim2.new(1, -20, 0, 1),
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = 0.92,
+		Parent = main
+	})
+end
+
 local function createToggle(option, parent)
-	local hovering = false
+	local onP, hoverV, pressV = option.state and 1 or 0, 0, 0
 
 	local main = library:Create("TextButton", {
 		LayoutOrder = option.position,
 		Size = UDim2.new(1, 0, 0, ROW_H),
-		BackgroundColor3 = theme.ElementHover,
+		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = 1,
 		Parent = parent.content
 	})
@@ -675,11 +858,12 @@ local function createToggle(option, parent)
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -10, 0.5, 0),
 		Size = UDim2.new(0, 38, 0, 20),
-		BackgroundColor3 = theme.Track,
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = 0.86,
 		Parent = main
 	})
 	corner(track, 10)
-	local trackStroke = stroke(track, theme.Stroke, 1)
+	local trackStroke = stroke(track, theme.Fill, 1, 0.85)
 
 	local fill = library:Create("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
@@ -699,40 +883,34 @@ local function createToggle(option, parent)
 	})
 	corner(knob, 7)
 
-	local function render(animated)
-		local on = option.state
-		local t = animated and 0.2 or 0
-		tween(knob, t, {
-			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
-			BackgroundColor3 = on and theme.OnAccent or theme.SubText
-		})
-		tween(fill, t, {BackgroundTransparency = on and 0 or 1})
-		tween(trackStroke, t, {Color = on and theme.Accent or (hovering and theme.StrokeHover or theme.Stroke)})
-		tween(main, animated and 0.12 or 0, {BackgroundTransparency = hovering and 0.4 or 1})
+	local function paint()
+		local q = c01(onP)
+		local w = 14 + 4 * pressV
+		knob.Size = UDim2.new(0, w, 0, 14)
+		knob.Position = UDim2.new(0, mix(3, 35 - w, onP), 0.5, 0)
+		knob.BackgroundColor3 = theme.SubText:Lerp(theme.OnAccent, q)
+		fill.BackgroundTransparency = 1 - q
+		trackStroke.Color = theme.Fill:Lerp(theme.Accent, q)
+		trackStroke.Transparency = c01(mix(0.85, 0, q))
+		main.BackgroundTransparency = c01(mix(1, 0.94, hoverV))
 	end
-	render(false)
-	onTheme(function() render(false) end)
+	local onM = motor(onP, function(v) onP = v; paint() end, 18, 0.8)
+	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
+	local pressM = motor(0, function(v) pressV = v; paint() end, 26, 0.8)
 
-	main.InputBegan:Connect(function(input)
-		if input.UserInputType == moveInput then
-			hovering = true
-			render(true)
-		end
-	end)
-	main.InputEnded:Connect(function(input)
-		if input.UserInputType == moveInput then
-			hovering = false
-			render(true)
-		end
+	interact(main, function(h, d)
+		hoverM:Goal(h and 1 or 0)
+		pressM:Goal(d and 1 or 0)
 	end)
 	main.Activated:Connect(function()
 		option:SetState(not option.state)
 	end)
+	attachTooltip(main, option)
 
 	function option:SetState(state)
 		library.flags[self.flag] = state
 		self.state = state
-		render(true)
+		onM:Goal(state and 1 or 0)
 		self.callback(state)
 	end
 
@@ -750,22 +928,29 @@ local function createToggle(option, parent)
 end
 
 local function createButton(option, parent)
-	local hovering, pressing = false, false
+	local hoverV, pressV = 0, 0
 
 	local main = library:Create("TextButton", {
 		LayoutOrder = option.position,
-		Size = UDim2.new(1, 0, 0, 36),
-		BackgroundColor3 = theme.Element,
+		Size = UDim2.new(1, 0, 0, BUTTON_H),
+		BackgroundTransparency = 1,
 		Parent = parent.content
 	})
-	corner(main, 8)
-	local mainStroke = stroke(main, theme.Stroke, 1)
+
+	local face = library:Create("Frame", {
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = theme.FillAlpha,
+		Parent = main
+	})
+	corner(face, 8)
+	local line = stroke(face, theme.Fill, 1, theme.LineAlpha)
 
 	local fill = library:Create("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		BackgroundTransparency = 1,
-		Parent = main
+		Parent = face
 	})
 	corner(fill, 8)
 	accentGradient(fill, 0)
@@ -776,40 +961,31 @@ local function createButton(option, parent)
 		Text = option.text,
 		TextSize = 13,
 		Font = Enum.Font.GothamSemibold,
-		Parent = main
+		Parent = face
 	})
 
-	local function render()
-		tween(main, 0.15, {BackgroundColor3 = hovering and theme.ElementHover or theme.Element})
-		tween(mainStroke, 0.15, {Color = (hovering or pressing) and theme.StrokeHover or theme.Stroke})
-		tween(fill, pressing and 0.08 or 0.3, {BackgroundTransparency = pressing and 0 or 1})
-		tween(label, pressing and 0.08 or 0.3, {TextColor3 = pressing and theme.OnAccent or theme.Text})
+	--khi nhấn, mặt nút lún vào 1.5px và đổi sang màu nhấn
+	local function paint()
+		local inset = 1.5 * pressV
+		face.Position = UDim2.new(0, inset, 0, inset)
+		face.Size = UDim2.new(1, -2 * inset, 1, -2 * inset)
+		face.BackgroundTransparency = c01(mix(theme.FillAlpha, theme.FillHover, hoverV))
+		line.Transparency = c01(mix(theme.LineAlpha, theme.LineHover, hoverV))
+		fill.BackgroundTransparency = c01(1 - pressV)
+		label.TextColor3 = theme.Text:Lerp(theme.OnAccent, c01(pressV))
 	end
-	onTheme(render)
+	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
+	local pressM = motor(0, function(v) pressV = v; paint() end, 28, 1)
 
-	main.InputBegan:Connect(function(input)
-		if input.UserInputType == moveInput then
-			hovering = true
-			render()
-		elseif isPress(input) then
-			pressing = true
-			render()
-		end
-	end)
-	main.InputEnded:Connect(function(input)
-		if input.UserInputType == moveInput then
-			hovering = false
-			pressing = false
-			render()
-		elseif isPress(input) then
-			pressing = false
-			render()
-		end
+	interact(main, function(h, d)
+		hoverM:Goal(h and 1 or 0)
+		pressM:Goal(d and 1 or 0)
 	end)
 	main.Activated:Connect(function()
 		library.flags[option.flag] = true
 		option.callback()
 	end)
+	attachTooltip(main, option)
 
 	setmetatable(option, {__newindex = function(t, i, v)
 		if i == "Text" then
@@ -834,14 +1010,14 @@ end
 
 local function createBind(option, parent)
 	local binding
-	local hovering = false
+	local hoverV, bindV = 0, 0
 	local loop
 	local text = formatKey(option.key)
 
 	local main = library:Create("TextButton", {
 		LayoutOrder = option.position,
 		Size = UDim2.new(1, 0, 0, ROW_H),
-		BackgroundColor3 = theme.ElementHover,
+		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = 1,
 		Parent = parent.content
 	})
@@ -867,11 +1043,21 @@ local function createBind(option, parent)
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -10, 0.5, 0),
 		Size = UDim2.new(0, chipWidth(text), 0, 22),
-		BackgroundColor3 = theme.Element,
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = theme.FillAlpha,
 		Parent = main
 	})
 	corner(chip, 6)
-	local chipStroke = stroke(chip, theme.Stroke, 1)
+	local chipStroke = stroke(chip, theme.Fill, 1, theme.LineAlpha)
+
+	local chipFill = library:Create("Frame", {
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 1,
+		Parent = chip
+	})
+	corner(chipFill, 6)
+	accentGradient(chipFill, 0)
 
 	local bindinput = library:Create("TextLabel", {
 		Size = UDim2.new(1, 0, 1, 0),
@@ -882,18 +1068,20 @@ local function createBind(option, parent)
 		Parent = chip
 	})
 
-	local function render()
-		tween(main, 0.12, {BackgroundTransparency = (hovering and not binding) and 0.4 or 1})
-		tween(chip, 0.15, {BackgroundColor3 = binding and theme.Accent or (hovering and theme.ElementHover or theme.Element)})
-		tween(chipStroke, 0.15, {Color = binding and theme.Accent or (hovering and theme.StrokeHover or theme.Stroke)})
-		tween(bindinput, 0.15, {TextColor3 = binding and theme.OnAccent or theme.Text})
+	local function paint()
+		main.BackgroundTransparency = c01(mix(1, 0.94, hoverV * (1 - bindV)))
+		chip.BackgroundTransparency = c01(mix(theme.FillAlpha, theme.FillHover, hoverV))
+		chipFill.BackgroundTransparency = c01(1 - bindV)
+		chipStroke.Color = theme.Fill:Lerp(theme.Accent, c01(bindV))
+		chipStroke.Transparency = c01(mix(mix(theme.LineAlpha, theme.LineHover, hoverV), 0, c01(bindV)))
+		bindinput.TextColor3 = theme.Text:Lerp(theme.OnAccent, c01(bindV))
 	end
-	onTheme(render)
+	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
+	local bindM = motor(0, function(v) bindV = v; paint() end, 22, 1)
 
 	main.InputBegan:Connect(function(input)
 		if input.UserInputType == moveInput then
-			hovering = true
-			render()
+			hoverM:Goal(1)
 		end
 	end)
 
@@ -903,12 +1091,12 @@ local function createBind(option, parent)
 			bindinput.Text = "..."
 			sizeLabel(chipWidth("..."))
 			tween(chip, 0.2, {Size = UDim2.new(0, chipWidth("..."), 0, 22)})
-			render()
+			bindM:Goal(1)
 		elseif input.UserInputType == moveInput then
-			hovering = false
-			render()
+			hoverM:Goal(0)
 		end
 	end)
+	attachTooltip(main, option)
 
 	inputService.InputBegan:Connect(function(input)
 		if inputService:GetFocusedTextBox() then return end
@@ -965,7 +1153,7 @@ local function createBind(option, parent)
 		bindinput.Text = formatKey(self.key)
 		sizeLabel(chipWidth(bindinput.Text))
 		tween(chip, 0.2, {Size = UDim2.new(0, chipWidth(bindinput.Text), 0, 22)})
-		render()
+		bindM:Goal(0)
 	end
 
 	setmetatable(option, {__newindex = function(t, i, v)
@@ -978,16 +1166,21 @@ local function createBind(option, parent)
 end
 
 local function createSlider(option, parent)
-	local sliding, hovering, activeInput
+	local sliding, activeInput
+	local fracV, hoverV, slideV = 0, 0, 0
 
 	local function getRange()
 		local r = option.max - option.min
 		return r == 0 and 1 or r
 	end
 
+	local function frac(v)
+		return (v - option.min) / getRange()
+	end
+
 	local main = library:Create("Frame", {
 		LayoutOrder = option.position,
-		Size = UDim2.new(1, 0, 0, 50),
+		Size = UDim2.new(1, 0, 0, 52),
 		BackgroundTransparency = 1,
 		Parent = parent.content
 	})
@@ -1007,11 +1200,12 @@ local function createSlider(option, parent)
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, -8, 0, 5),
 		Size = UDim2.new(0, 58, 0, 22),
-		BackgroundColor3 = theme.Element,
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = theme.FillAlpha,
 		Parent = main
 	})
 	corner(valueRound, 6)
-	local valueStroke = stroke(valueRound, theme.Stroke, 1)
+	local valueStroke = stroke(valueRound, theme.Fill, 1, theme.LineAlpha)
 
 	local inputvalue = library:Create("TextBox", {
 		Size = UDim2.new(1, 0, 1, 0),
@@ -1024,9 +1218,10 @@ local function createSlider(option, parent)
 	})
 
 	local track = library:Create("Frame", {
-		Position = UDim2.new(0, 10, 0, 36),
+		Position = UDim2.new(0, 10, 0, 38),
 		Size = UDim2.new(1, -20, 0, 6),
-		BackgroundColor3 = theme.Track,
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = 0.88,
 		Parent = main
 	})
 	corner(track, 3)
@@ -1045,33 +1240,31 @@ local function createSlider(option, parent)
 		Parent = track
 	})
 	corner(knob, 8)
-	local knobStroke = stroke(knob, theme.Background, 2)
+	local knobStroke = stroke(knob, theme.Background, 2, 0)
 
 	local hit = library:Create("Frame", {
-		Position = UDim2.new(0, 0, 0, 26),
+		Position = UDim2.new(0, 0, 0, 28),
 		Size = UDim2.new(1, 0, 0, 24),
 		BackgroundTransparency = 1,
 		Parent = main
 	})
 
-	local function frac(v)
-		return (v - option.min) / getRange()
+	local function paint()
+		local zero = frac(math.clamp(0, option.min, option.max))
+		local a, b = math.min(zero, fracV), math.max(zero, fracV)
+		fill.Position = UDim2.new(a, 0, 0, 0)
+		fill.Size = UDim2.new(b - a, 0, 1, 0)
+		local grow = c01(slideV + hoverV * 0.6)
+		local sz = mix(12, 17, grow)
+		knob.Size = UDim2.new(0, sz, 0, sz)
+		knob.Position = UDim2.new(fracV, 0, 0.5, 0)
+		knobStroke.Color = theme.Background
+		valueStroke.Color = theme.Fill:Lerp(theme.Accent, c01(slideV))
+		valueStroke.Transparency = c01(mix(theme.LineAlpha, 0, c01(slideV)))
 	end
-
-	local function render(animated)
-		local t = animated and 0.08 or 0
-		local zero = math.clamp(0, option.min, option.max)
-		local a = frac(math.min(zero, option.value))
-		local b = frac(math.max(zero, option.value))
-		tween(fill, t, {Position = UDim2.new(a, 0, 0, 0), Size = UDim2.new(b - a, 0, 1, 0)})
-		tween(knob, t, {Position = UDim2.new(frac(option.value), 0, 0.5, 0)})
-	end
-
-	local function highlight()
-		local big = sliding or hovering
-		tween(knob, 0.15, {Size = big and UDim2.new(0, 16, 0, 16) or UDim2.new(0, 12, 0, 12)})
-		tween(valueStroke, 0.15, {Color = sliding and theme.Accent or theme.Stroke})
-	end
+	local valueM = motor(frac(option.value), function(v) fracV = v; paint() end, 30, 1)
+	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
+	local slideM = motor(0, function(v) slideV = v; paint() end, 26, 0.85)
 
 	local function setFromInput(input)
 		local x = (input.Position.X - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1)
@@ -1083,18 +1276,16 @@ local function createSlider(option, parent)
 			sliding = true
 			activeInput = input
 			lockScroll(parent, true)
-			highlight()
+			slideM:Goal(1)
 			setFromInput(input)
 		elseif input.UserInputType == moveInput then
-			hovering = true
-			highlight()
+			hoverM:Goal(1)
 		end
 	end)
 
 	hit.InputEnded:Connect(function(input)
 		if input.UserInputType == moveInput then
-			hovering = false
-			highlight()
+			hoverM:Goal(0)
 		end
 	end)
 
@@ -1110,23 +1301,19 @@ local function createSlider(option, parent)
 			sliding = false
 			activeInput = nil
 			lockScroll(parent, false)
-			highlight()
+			slideM:Goal(0)
 		end
 	end)
 
 	inputvalue.Focused:Connect(function()
-		tween(valueStroke, 0.15, {Color = theme.Accent})
+		tween(valueStroke, 0.15, {Color = theme.Accent, Transparency = 0})
 	end)
 
 	inputvalue.FocusLost:Connect(function()
-		tween(valueStroke, 0.15, {Color = theme.Stroke})
+		tween(valueStroke, 0.15, {Color = theme.Fill, Transparency = theme.LineAlpha})
 		option:SetValue(tonumber(inputvalue.Text) or option.value)
 	end)
-
-	onTheme(function()
-		knobStroke.Color = theme.Background
-		highlight()
-	end)
+	attachTooltip(main, option)
 
 	function option:SetValue(value)
 		value = roundTo(value, self.float)
@@ -1134,11 +1321,9 @@ local function createSlider(option, parent)
 		library.flags[self.flag] = value
 		self.value = value
 		inputvalue.Text = tostring(value)
-		render(true)
+		valueM:Goal(frac(value))
 		self.callback(value)
 	end
-
-	render(false)
 
 	setmetatable(option, {__newindex = function(t, i, v)
 		if i == "Text" then
@@ -1151,20 +1336,22 @@ end
 
 local function createList(option, parent, holder)
 	local valueCount = 0
-	local ITEM_H, MAX_ITEMS = 30, 5
+	local ITEM_H, MAX_ITEMS, SEARCH_MIN = 30, 5, 7
+	local hoverV, openV = 0, 0
 	option.items = {}
 
 	local main = library:Create("TextButton", {
 		LayoutOrder = option.position,
-		Size = UDim2.new(1, 0, 0, 46),
-		BackgroundColor3 = theme.Element,
+		Size = UDim2.new(1, 0, 0, FIELD_H),
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = theme.FillAlpha,
 		Parent = parent.content
 	})
 	corner(main, 8)
-	local mainStroke = stroke(main, theme.Stroke, 1)
+	local line = stroke(main, theme.Fill, 1, theme.LineAlpha)
 
 	local caption = library:Create("TextLabel", {
-		Position = UDim2.new(0, 12, 0, 7),
+		Position = UDim2.new(0, 12, 0, 8),
 		Size = UDim2.new(1, -44, 0, 13),
 		BackgroundTransparency = 1,
 		Text = option.text,
@@ -1174,9 +1361,10 @@ local function createList(option, parent, holder)
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		Parent = main
 	})
+	onTheme(function() caption.TextColor3 = theme.SubText end)
 
 	local listvalue = library:Create("TextLabel", {
-		Position = UDim2.new(0, 12, 0, 22),
+		Position = UDim2.new(0, 12, 0, 23),
 		Size = UDim2.new(1, -44, 0, 18),
 		BackgroundTransparency = 1,
 		Text = option.value,
@@ -1196,14 +1384,47 @@ local function createList(option, parent, holder)
 	})
 	local chevron = createChevron(chevronBox, 12, theme.SubText)
 
+	local function paint()
+		main.BackgroundTransparency = c01(mix(theme.FillAlpha, theme.FillHover, hoverV))
+		line.Color = theme.Fill:Lerp(theme.Accent, c01(openV))
+		line.Transparency = c01(mix(mix(theme.LineAlpha, theme.LineHover, hoverV), 0, c01(openV)))
+		chevron.holder.Rotation = 180 * openV
+		paintChevron(chevron, theme.SubText:Lerp(theme.Text, c01(openV)))
+	end
+	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
+	local openM = motor(0, function(v) openV = v; paint() end, 20, 0.9)
+
 	local wrapper, body, scale = createPopup(WIDTH - 16, 100)
+
+	--ô tìm kiếm (chỉ hiện khi list dài)
+	local searchHolder = library:Create("Frame", {
+		Position = UDim2.new(0, 6, 0, 6),
+		Size = UDim2.new(1, -12, 0, 26),
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = theme.FillAlpha,
+		Visible = false,
+		Parent = body
+	})
+	corner(searchHolder, 6)
+	stroke(searchHolder, theme.Fill, 1, theme.LineAlpha)
+	local searchBox = library:Create("TextBox", {
+		Position = UDim2.new(0, 9, 0, 0),
+		Size = UDim2.new(1, -18, 1, 0),
+		BackgroundTransparency = 1,
+		PlaceholderText = "Tìm kiếm...",
+		PlaceholderColor3 = theme.Muted,
+		TextSize = 12,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ClearTextOnFocus = false,
+		Parent = searchHolder
+	})
 
 	local content = library:Create("ScrollingFrame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundTransparency = 1,
 		ScrollBarThickness = 3,
 		ScrollBarImageColor3 = theme.Accent,
-		ScrollBarImageTransparency = 0.45,
+		ScrollBarImageTransparency = 0.5,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
 		ElasticBehavior = Enum.ElasticBehavior.Never,
 		CanvasSize = UDim2.new(0, 0, 0, 0),
@@ -1218,45 +1439,56 @@ local function createList(option, parent, holder)
 		Parent = content
 	})
 
+	local function searchH()
+		return valueCount > SEARCH_MIN and 38 or 0
+	end
+
+	local function visibleCount()
+		local n = 0
+		for _, item in next, option.items do
+			if item.button.Visible ~= false then
+				n = n + 1
+			end
+		end
+		return n
+	end
+
 	local function contentHeight()
-		if valueCount == 0 then return 36 end
-		return math.min(valueCount, MAX_ITEMS) * (ITEM_H + 2) + 6
+		local n = visibleCount()
+		local h = n == 0 and 36 or (math.min(n, MAX_ITEMS) * (ITEM_H + 2) + 6)
+		return h + searchH()
 	end
 
 	local function resizePopup()
+		local sh = searchH()
+		searchHolder.Visible = sh > 0
+		content.Position = UDim2.new(0, 0, 0, sh)
+		content.Size = UDim2.new(1, 0, 1, -sh)
 		wrapper.Size = UDim2.new(0, wrapper.Size.X.Offset, 0, contentHeight())
 		content.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 8)
 	end
 	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(resizePopup)
 
-	local hovering = false
-	local function render()
-		tween(main, 0.15, {BackgroundColor3 = hovering and theme.ElementHover or theme.Element})
-		tween(mainStroke, 0.15, {Color = option.open and theme.Accent or (hovering and theme.StrokeHover or theme.Stroke)})
-		tween(chevron.holder, 0.2, {Rotation = option.open and 180 or 0})
-		setChevronColor(chevron, option.open and theme.Text or theme.SubText)
-	end
-	onTheme(render)
+	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+		local q = string.lower(searchBox.Text)
+		for name, item in next, option.items do
+			item.button.Visible = q == "" or string.find(string.lower(name), q, 1, true) ~= nil
+		end
+		resizePopup()
+	end)
 
 	setupPopup(option, main, wrapper, scale, function()
+		if searchBox.Text ~= "" then
+			searchBox.Text = ""
+		end
+		resizePopup()
 		local w = main.AbsoluteSize.X
-		local h = contentHeight()
-		wrapper.Size = UDim2.new(0, w, 0, h)
-		content.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 8)
-		return w, h, 0
-	end, function() render() end)
+		wrapper.Size = UDim2.new(0, w, 0, contentHeight())
+		return w, contentHeight(), 0
+	end, function(open) openM:Goal(open and 1 or 0) end)
 
-	main.InputBegan:Connect(function(input)
-		if input.UserInputType == moveInput then
-			hovering = true
-			render()
-		end
-	end)
-	main.InputEnded:Connect(function(input)
-		if input.UserInputType == moveInput then
-			hovering = false
-			render()
-		end
+	interact(main, function(h)
+		hoverM:Goal(h and 1 or 0)
 	end)
 	main.Activated:Connect(function()
 		if option.open then
@@ -1265,6 +1497,7 @@ local function createList(option, parent, holder)
 			option:Open()
 		end
 	end)
+	attachTooltip(main, option)
 
 	local function refreshSelection()
 		for name, item in next, option.items do
@@ -1283,7 +1516,7 @@ local function createList(option, parent, holder)
 		local btn = library:Create("TextButton", {
 			LayoutOrder = valueCount,
 			Size = UDim2.new(1, 0, 0, ITEM_H),
-			BackgroundColor3 = theme.ElementHover,
+			BackgroundColor3 = theme.Fill,
 			BackgroundTransparency = 1,
 			Parent = content
 		})
@@ -1313,7 +1546,7 @@ local function createList(option, parent, holder)
 
 		btn.InputBegan:Connect(function(input)
 			if input.UserInputType == moveInput then
-				tween(btn, 0.12, {BackgroundTransparency = 0.35})
+				tween(btn, 0.12, {BackgroundTransparency = 0.92})
 			end
 		end)
 		btn.InputEnded:Connect(function(input)
@@ -1366,19 +1599,21 @@ local function createList(option, parent, holder)
 end
 
 local function createBox(option, parent)
-	local hovering, focused = false, false
+	local hoverV, focusV = 0, 0
+	local focused = false
 
 	local main = library:Create("TextButton", {
 		LayoutOrder = option.position,
-		Size = UDim2.new(1, 0, 0, 46),
-		BackgroundColor3 = theme.Element,
+		Size = UDim2.new(1, 0, 0, FIELD_H),
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = theme.FillAlpha,
 		Parent = parent.content
 	})
 	corner(main, 8)
-	local outline = stroke(main, theme.Stroke, 1)
+	local line = stroke(main, theme.Fill, 1, theme.LineAlpha)
 
 	local caption = library:Create("TextLabel", {
-		Position = UDim2.new(0, 12, 0, 7),
+		Position = UDim2.new(0, 12, 0, 8),
 		Size = UDim2.new(1, -24, 0, 13),
 		BackgroundTransparency = 1,
 		Text = option.text,
@@ -1388,9 +1623,10 @@ local function createBox(option, parent)
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		Parent = main
 	})
+	onTheme(function() caption.TextColor3 = theme.SubText end)
 
 	local inputvalue = library:Create("TextBox", {
-		Position = UDim2.new(0, 12, 0, 22),
+		Position = UDim2.new(0, 12, 0, 23),
 		Size = UDim2.new(1, -24, 0, 18),
 		BackgroundTransparency = 1,
 		Text = option.value,
@@ -1404,36 +1640,30 @@ local function createBox(option, parent)
 		Parent = main
 	})
 
-	local function render()
-		tween(main, 0.15, {BackgroundColor3 = hovering and theme.ElementHover or theme.Element})
-		tween(outline, 0.15, {Color = focused and theme.Accent or (hovering and theme.StrokeHover or theme.Stroke)})
+	local function paint()
+		main.BackgroundTransparency = c01(mix(theme.FillAlpha, theme.FillHover, hoverV))
+		line.Color = theme.Fill:Lerp(theme.Accent, c01(focusV))
+		line.Transparency = c01(mix(mix(theme.LineAlpha, theme.LineHover, hoverV), 0, c01(focusV)))
 	end
-	onTheme(render)
+	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
+	local focusM = motor(0, function(v) focusV = v; paint() end, 22, 1)
 
-	main.InputBegan:Connect(function(input)
-		if input.UserInputType == moveInput then
-			hovering = true
-			render()
-		end
-	end)
-	main.InputEnded:Connect(function(input)
-		if input.UserInputType == moveInput then
-			hovering = false
-			render()
-		end
+	interact(main, function(h)
+		hoverM:Goal(h and 1 or 0)
 	end)
 	main.Activated:Connect(function()
 		if not focused then inputvalue:CaptureFocus() end
 	end)
+	attachTooltip(main, option)
 
 	inputvalue.Focused:Connect(function()
 		focused = true
-		render()
+		focusM:Goal(1)
 	end)
 
 	inputvalue.FocusLost:Connect(function(enter)
 		focused = false
-		render()
+		focusM:Goal(0)
 		option:SetValue(inputvalue.Text, enter)
 	end)
 
@@ -1446,7 +1676,7 @@ local function createBox(option, parent)
 end
 
 local function createColorPickerWindow(option)
-	local W, H = WIDTH, 272
+	local W, H = WIDTH, 276
 	local svW = W - 20
 	local wrapper, body, scale = createPopup(W, H)
 
@@ -1464,14 +1694,14 @@ local function createColorPickerWindow(option)
 		BackgroundColor3 = Color3.fromHSV(hue, 1, 1),
 		Parent = body
 	})
-	corner(option.satval, 6)
+	corner(option.satval, 7)
 
 	local white = library:Create("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		Parent = option.satval
 	})
-	corner(white, 6)
+	corner(white, 7)
 	library:Create("UIGradient", {Transparency = NumberSequence.new(0, 1), Rotation = 0, Parent = white})
 
 	local black = library:Create("Frame", {
@@ -1479,7 +1709,7 @@ local function createColorPickerWindow(option)
 		BackgroundColor3 = Color3.new(0, 0, 0),
 		Parent = option.satval
 	})
-	corner(black, 6)
+	corner(black, 7)
 	library:Create("UIGradient", {Transparency = NumberSequence.new(1, 0), Rotation = 90, Parent = black})
 
 	option.satvalSlider = library:Create("Frame", {
@@ -1499,7 +1729,7 @@ local function createColorPickerWindow(option)
 		Parent = option.satvalSlider
 	})
 	corner(svDot, 5)
-	stroke(svDot, Color3.new(1, 1, 1), 2)
+	stroke(svDot, Color3.new(1, 1, 1), 2, 0)
 
 	--thanh hue
 	option.hue = library:Create("Frame", {
@@ -1528,21 +1758,22 @@ local function createColorPickerWindow(option)
 	--xem trước + hex
 	option.visualize2 = library:Create("Frame", {
 		Position = UDim2.new(0, 10, 0, 164),
-		Size = UDim2.new(0, 28, 0, 28),
+		Size = UDim2.new(0, 30, 0, 30),
 		BackgroundColor3 = currentColor,
 		Parent = body
 	})
-	corner(option.visualize2, 6)
-	stroke(option.visualize2, theme.Stroke, 1)
+	corner(option.visualize2, 7)
+	stroke(option.visualize2, theme.Fill, 1, 0.8)
 
 	local hexHolder = library:Create("Frame", {
-		Position = UDim2.new(0, 46, 0, 164),
-		Size = UDim2.new(0, svW - 36, 0, 28),
-		BackgroundColor3 = theme.Element,
+		Position = UDim2.new(0, 48, 0, 164),
+		Size = UDim2.new(0, svW - 38, 0, 30),
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = theme.FillAlpha,
 		Parent = body
 	})
-	corner(hexHolder, 6)
-	local hexStroke = stroke(hexHolder, theme.Stroke, 1)
+	corner(hexHolder, 7)
+	local hexStroke = stroke(hexHolder, theme.Fill, 1, theme.LineAlpha)
 
 	local hexBox = library:Create("TextBox", {
 		Size = UDim2.new(1, 0, 1, 0),
@@ -1576,9 +1807,9 @@ local function createColorPickerWindow(option)
 		hexBox.Text = "#" .. Color:ToHex()
 	end
 
-	hexBox.Focused:Connect(function() tween(hexStroke, 0.15, {Color = theme.Accent}) end)
+	hexBox.Focused:Connect(function() tween(hexStroke, 0.15, {Color = theme.Accent, Transparency = 0}) end)
 	hexBox.FocusLost:Connect(function()
-		tween(hexStroke, 0.15, {Color = theme.Stroke})
+		tween(hexStroke, 0.15, {Color = theme.Fill, Transparency = theme.LineAlpha})
 		local text = hexBox.Text:gsub("#", ""):gsub("%s", "")
 		if #text == 6 and not text:find("[^%x]") then
 			local r = tonumber(text:sub(1, 2), 16)
@@ -1638,18 +1869,18 @@ local function createColorPickerWindow(option)
 
 	--nút điều khiển
 	local half = (svW - 6) / 2
-	local resetBtn = miniButton(body, "Reset", 10, 202, half, 26, false)
-	local undoBtn = miniButton(body, "Undo", 16 + half, 202, half, 26, false)
-	local setBtn = miniButton(body, "Set", 10, 234, half, 26, true)
-	local rainbowBtn, rainbowLabel = miniButton(body, "Rainbow", 16 + half, 234, half, 26, false)
+	local resetBtn = miniButton(body, "Reset", 10, 204, half, 28, false)
+	local undoBtn = miniButton(body, "Undo", 16 + half, 204, half, 28, false)
+	local setBtn = miniButton(body, "Set", 10, 238, half, 28, true)
+	local rainbowBtn = miniButton(body, "Rainbow", 16 + half, 238, half, 28, false)
 
-	resetBtn.Activated:Connect(function()
+	resetBtn.button.Activated:Connect(function()
 		if rainbowEnabled then return end
 		previousColors = {originalColor}
 		option:SetColor(originalColor)
 	end)
 
-	undoBtn.Activated:Connect(function()
+	undoBtn.button.Activated:Connect(function()
 		if rainbowEnabled then return end
 		local Num = #previousColors == 1 and 0 or 1
 		option:SetColor(previousColors[#previousColors - Num])
@@ -1658,18 +1889,19 @@ local function createColorPickerWindow(option)
 		end
 	end)
 
-	setBtn.Activated:Connect(function()
+	setBtn.button.Activated:Connect(function()
 		if rainbowEnabled then return end
 		table.insert(previousColors, currentColor)
 		option:SetColor(currentColor)
 	end)
 
-	rainbowBtn.Activated:Connect(function()
+	rainbowBtn.button.Activated:Connect(function()
 		rainbowEnabled = not rainbowEnabled
 		if rainbowEnabled then
 			rainbowLoop = runService.Heartbeat:Connect(function()
 				option:SetColor(chromaColor)
-				rainbowLabel.TextColor3 = chromaColor
+				rainbowBtn.tint = chromaColor
+				rainbowBtn.label.TextColor3 = chromaColor
 			end)
 		else
 			if rainbowLoop then
@@ -1677,15 +1909,16 @@ local function createColorPickerWindow(option)
 				rainbowLoop = nil
 			end
 			option:SetColor(previousColors[#previousColors])
-			rainbowLabel.TextColor3 = theme.Text
+			rainbowBtn.tint = nil
+			rainbowBtn.paint()
 		end
 	end)
 
 	setupPopup(option, option.main, wrapper, scale, function()
 		return W, H, -8
 	end, function(open)
-		if option.swatchStroke then
-			tween(option.swatchStroke, 0.15, {Color = open and theme.Accent or theme.Stroke})
+		if option.setSwatchOpen then
+			option.setSwatchOpen(open)
 		end
 	end)
 
@@ -1693,12 +1926,12 @@ local function createColorPickerWindow(option)
 end
 
 local function createColor(option, parent, holder)
-	local hovering = false
+	local hoverV, openV = 0, 0
 
 	option.main = library:Create("TextButton", {
 		LayoutOrder = option.position,
 		Size = UDim2.new(1, 0, 0, ROW_H),
-		BackgroundColor3 = theme.ElementHover,
+		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = 1,
 		Parent = parent.content
 	})
@@ -1723,24 +1956,19 @@ local function createColor(option, parent, holder)
 		Parent = option.main
 	})
 	corner(option.visualize, 5)
-	option.swatchStroke = stroke(option.visualize, theme.Stroke, 1)
+	option.swatchStroke = stroke(option.visualize, theme.Fill, 1, 0.8)
 
-	local function render()
-		tween(option.main, 0.12, {BackgroundTransparency = hovering and 0.4 or 1})
-		tween(option.swatchStroke, 0.15, {Color = (option.open or hovering) and theme.StrokeHover or theme.Stroke})
+	local function paint()
+		option.main.BackgroundTransparency = c01(mix(1, 0.94, hoverV))
+		option.swatchStroke.Color = theme.Fill:Lerp(theme.Accent, c01(openV))
+		option.swatchStroke.Transparency = c01(mix(mix(0.8, 0.5, hoverV), 0, c01(openV)))
 	end
+	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
+	local openM = motor(0, function(v) openV = v; paint() end, 22, 1)
+	option.setSwatchOpen = function(open) openM:Goal(open and 1 or 0) end
 
-	option.main.InputBegan:Connect(function(input)
-		if input.UserInputType == moveInput then
-			hovering = true
-			render()
-		end
-	end)
-	option.main.InputEnded:Connect(function(input)
-		if input.UserInputType == moveInput then
-			hovering = false
-			render()
-		end
+	interact(option.main, function(h)
+		hoverM:Goal(h and 1 or 0)
 	end)
 	option.main.Activated:Connect(function()
 		if not option.mainHolder then
@@ -1752,6 +1980,7 @@ local function createColor(option, parent, holder)
 			option:Open()
 		end
 	end)
+	attachTooltip(option.main, option)
 
 	function option:SetColor(newColor)
 		if self.mainHolder then
@@ -1776,6 +2005,8 @@ local function loadOptions(option, holder)
 	for _, newOption in next, option.options do
 		if newOption.type == "label" then
 			createLabel(newOption, option)
+		elseif newOption.type == "divider" then
+			createDivider(newOption, option)
 		elseif newOption.type == "toggle" then
 			createToggle(newOption, option)
 		elseif newOption.type == "button" then
@@ -1802,6 +2033,13 @@ local function getFnctions(parent)
 		option.text = tostring(option.text)
 		option.type = "label"
 		option.position = #self.options
+		table.insert(self.options, option)
+
+		return option
+	end
+
+	function parent:AddDivider()
+		local option = {type = "divider", position = #self.options}
 		table.insert(self.options, option)
 
 		return option
@@ -1942,6 +2180,185 @@ function library:CreateWindow(title)
 	return window
 end
 
+--Thông báo góc phải dưới
+function library:Notify(info, duration)
+	if type(info) ~= "table" then
+		info = {Content = tostring(info), Duration = duration}
+	end
+	if not self.base then
+		self.pendingNotify = self.pendingNotify or {}
+		table.insert(self.pendingNotify, info)
+		return
+	end
+
+	local title = info.Title or info.title
+	local content = info.Content or info.Description or info.Text or info.content or ""
+	local lifetime = tonumber(info.Duration or info.Time or info.duration) or 4
+
+	if not self.notifyHolder then
+		self.notifyHolder = library:Create("Frame", {
+			Name = "Notifications",
+			AnchorPoint = Vector2.new(1, 1),
+			Position = UDim2.new(1, -16, 1, -16),
+			Size = UDim2.new(0, NOTIFY_W, 1, -32),
+			BackgroundTransparency = 1,
+			ZIndex = POPUP_Z + 20,
+			Parent = self.base
+		})
+		library:Create("UIListLayout", {
+			Padding = UDim.new(0, 8),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			VerticalAlignment = Enum.VerticalAlignment.Bottom,
+			Parent = self.notifyHolder
+		})
+		self.notifyCount = 0
+	end
+	self.notifyCount = self.notifyCount + 1
+
+	local innerW = NOTIFY_W - 32
+	local titleH = title and 18 or 0
+	local contentH = content ~= "" and textService:GetTextSize(content, 12, Enum.Font.GothamMedium, Vector2.new(innerW, 1000)).Y or 0
+	local gap = (title and content ~= "") and 3 or 0
+	local height = 16 + titleH + gap + contentH + 16 + 3
+
+	local wrapper = library:Create("Frame", {
+		LayoutOrder = self.notifyCount,
+		Size = UDim2.new(1, 0, 0, height),
+		BackgroundTransparency = 1,
+		Parent = self.notifyHolder
+	})
+	local slide = library:Create("Frame", {
+		Position = UDim2.new(0, 340, 0, 0),
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		Parent = wrapper
+	})
+	shadow(slide)
+	local toast = library:Create("TextButton", {
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundColor3 = theme.Header,
+		ClipsDescendants = true,
+		Parent = slide
+	})
+	corner(toast, 10)
+	stroke(toast, theme.Fill, 1, 0.86)
+
+	local y = 14
+	if title then
+		library:Create("TextLabel", {
+			Position = UDim2.new(0, 16, 0, y),
+			Size = UDim2.new(1, -32, 0, 18),
+			BackgroundTransparency = 1,
+			Text = tostring(title),
+			TextSize = 13,
+			Font = Enum.Font.GothamBold,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			Parent = toast
+		})
+		y = y + titleH + gap
+	end
+	if content ~= "" then
+		library:Create("TextLabel", {
+			Position = UDim2.new(0, 16, 0, y),
+			Size = UDim2.new(1, -32, 0, contentH),
+			BackgroundTransparency = 1,
+			Text = tostring(content),
+			TextSize = 12,
+			TextColor3 = theme.Dim,
+			TextWrapped = true,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			Parent = toast
+		})
+	end
+
+	--thanh thời gian chạy ngắn dần
+	local bar = library:Create("Frame", {
+		Position = UDim2.new(0, 0, 1, -3),
+		Size = UDim2.new(1, 0, 0, 3),
+		BackgroundColor3 = theme.Accent,
+		BackgroundTransparency = 0.25,
+		Parent = toast
+	})
+
+	local closed = false
+	local slideM
+	local function dismiss()
+		if closed then return end
+		closed = true
+		slideM:Goal(340)
+		task.delay(0.45, function()
+			wrapper:Destroy()
+		end)
+	end
+	slideM = motor(340, function(v) slide.Position = UDim2.new(0, v, 0, 0) end, 14, 0.85)
+	slideM:Goal(0)
+	tween(bar, lifetime, {Size = UDim2.new(0, 0, 0, 3)}, Enum.EasingStyle.Linear)
+	task.delay(lifetime, dismiss)
+	toast.Activated:Connect(dismiss)
+
+	return {Close = dismiss}
+end
+
+--Nút tròn bật / tắt UI trên điện thoại (kéo được)
+local function createMobileButton()
+	if library.mobileGui or not library.base then return end
+	local btn = library:Create("TextButton", {
+		Name = "MobileToggle",
+		ZIndex = POPUP_Z - 1,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0, 36, 0, 90),
+		Size = UDim2.new(0, 44, 0, 44),
+		BackgroundColor3 = theme.Header,
+		Parent = library.base
+	})
+	corner(btn, 22)
+	stroke(btn, theme.Fill, 1, 0.8)
+	for i = -1, 1 do
+		local bar = library:Create("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, i * 5),
+			Size = UDim2.new(0, 16, 0, 2),
+			BackgroundColor3 = theme.Text,
+			Parent = btn
+		})
+		corner(bar, 1)
+	end
+	library.mobileGui = btn
+
+	local startInput, startMouse, startPosV, moved
+	btn.InputBegan:Connect(function(input)
+		if isPress(input) then
+			startInput = input
+			startMouse = input.Position
+			startPosV = btn.Position
+			moved = false
+		end
+	end)
+	inputService.InputChanged:Connect(function(input)
+		if not startInput then return end
+		if input.UserInputType == moveInput or (input.UserInputType == touchInput and input == startInput) then
+			local d = input.Position - startMouse
+			if d.Magnitude > 6 then
+				moved = true
+			end
+			if moved then
+				local screen = screenSize()
+				btn.Position = UDim2.new(0, math.clamp(startPosV.X.Offset + d.X, 22, math.max(22, screen.X - 22)), 0, math.clamp(startPosV.Y.Offset + d.Y, 22, math.max(22, screen.Y - 22)))
+			end
+		end
+	end)
+	inputService.InputEnded:Connect(function(input)
+		if startInput and isPress(input) then
+			if not moved then
+				library:Close()
+			end
+			startInput = nil
+		end
+	end)
+end
+
 function library:Init()
 	self.base = self.base or self:Create("ScreenGui")
 	self.base.Name = "ToraScript"
@@ -1981,6 +2398,18 @@ function library:Init()
 			loadOptions(window)
 		end
 	end
+
+	if self.mobileButton == true or (self.mobileButton == nil and isMobile) then
+		createMobileButton()
+	end
+
+	if self.pendingNotify then
+		local queued = self.pendingNotify
+		self.pendingNotify = nil
+		for _, info in ipairs(queued) do
+			self:Notify(info)
+		end
+	end
 	return self.base
 end
 
@@ -1989,10 +2418,35 @@ function library:Close()
 	if self.activePopup then
 		self.activePopup:Close()
 	end
+	hideTip()
 	for _, window in next, self.windows do
 		if window.main then
-			window.main.Visible = self.open
+			if self.open then
+				window.main.Visible = true
+				if window.introM then
+					window.introM:Snap(0.95)
+					window.introM:Goal(1)
+				end
+			else
+				if window.introM then
+					window.introM:Goal(0.95)
+				end
+				task.delay(0.12, function()
+					if not library.open then
+						window.main.Visible = false
+					end
+				end)
+			end
 		end
+	end
+end
+
+function library:Destroy()
+	if self.activePopup then
+		self.activePopup:Close()
+	end
+	if self.base then
+		self.base:Destroy()
 	end
 end
 

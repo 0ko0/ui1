@@ -42,6 +42,16 @@
 		library:GetIcon("lucide:home")  /  library:CreateIcon(parent, "lucide:home", 16, Color3)
 		library.useIcons = false                                              -- tắt toàn bộ icon (UI quay về dạng vẽ tay)
 		Gói icon chỉ tải khi cần (lần đầu dùng). Tải lỗi hoặc không có tên icon thì UI tự quay về dạng không icon.
+	Mới trong v4.1 (Toggle & Button) - mọi hàm dùng được cả trước lẫn sau library:Init():
+		local tg = window:AddToggle({text = "...", icon = "lucide:zap", state = false, tooltip = "...", disabled = false, visible = true, callback = function(state) end})
+			tg:SetState(bool, silent)  tg:GetState()  tg:Toggle()  tg:OnChanged(fn) -> {Disconnect}
+			tg:SetText / GetText / SetIcon / SetTooltip / SetCallback / SetDisabled / IsDisabled / SetVisible / Destroy
+		local bt = window:AddButton({text = "...", icon = "lucide:play", style = "primary" | "danger" | "success" | "default", color = Color3, disabled = false, visible = true, loading = false})
+			bt:Fire() (= bt:Click())  bt:OnClick(fn) -> {Disconnect}
+			bt:SetText / GetText / SetIcon / SetTooltip / SetCallback / SetStyle(style, color) / SetDisabled / IsDisabled / SetLoading / IsLoading / SetVisible / Destroy
+		tg.Instance / bt.Instance = GuiObject gốc (có sau Init).  silent = true: chỉ đổi giao diện + flag, không gọi callback.
+		Trước Init các hàm chỉ đặt dữ liệu ban đầu (SetState trước Init không gọi callback; Fire trước Init thì có). Callback / OnChanged / OnClick lỗi chỉ in cảnh báo, không làm hỏng UI.
+		Style: "primary" = nút đặc màu nhấn, "danger" = đỏ, "success" = xanh lá, color = tự chọn màu. Bấm nút có vệt sáng quét qua (tắt khi library.lite = true).
 ]]
 
 local library = {
@@ -1430,22 +1440,184 @@ local function createDivider(option, parent)
 	})
 end
 
+--Màu chữ / icon đặt lên nền c: nền sáng -> chữ tối, nền tối -> chữ sáng
+local function onColor(c)
+	local luma = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B
+	return luma > 0.6 and Color3.fromRGB(10, 10, 10) or Color3.fromRGB(255, 255, 255)
+end
+
+--Làm mờ một độ trong suốt theo mức vô hiệu hoá dis (0..1)
+local function fade(t, dis)
+	return c01(t + (1 - t) * 0.6 * dis)
+end
+
+--Danh sách lắng nghe (option:OnChanged / option:OnClick): trả về {Disconnect}
+local function addListener(option, fn)
+	if typeof(fn) ~= "function" then return {Disconnect = function() end} end
+	option.listeners = option.listeners or {}
+	local entry = {fn = fn}
+	table.insert(option.listeners, entry)
+	return {Disconnect = function()
+		for i, e in ipairs(option.listeners) do
+			if e == entry then
+				table.remove(option.listeners, i)
+				break
+			end
+		end
+	end}
+end
+
+local function fireListeners(option, ...)
+	if not option.listeners then return end
+	local copy = {}
+	for i, e in ipairs(option.listeners) do copy[i] = e end
+	for _, e in ipairs(copy) do
+		local ok, err = pcall(e.fn, ...)
+		if not ok then warn("[Tora UI] listener lỗi: " .. tostring(err)) end
+	end
+end
+
+--Bộ hàm dùng được ngay sau AddToggle / AddButton, kể cả trước library:Init().
+--Trước Init chúng chỉ đặt dữ liệu ban đầu; khi control được dựng (Init) thì createToggle / createButton
+--ghi đè các hàm có hiệu ứng (SetState, SetText, SetIcon, ...) bằng bản điều khiển giao diện thật.
+local function preInitText(option)
+	setmetatable(option, {__newindex = function(t, i, v)
+		if i == "Text" then
+			rawset(t, "text", tostring(v))
+		else
+			rawset(t, i, v)
+		end
+	end})
+end
+
+local function toggleApi(option)
+	function option:SetState(state)
+		state = state and true or false
+		library.flags[self.flag] = state
+		self.state = state
+	end
+	function option:GetState() return self.state end
+	function option:Toggle() self:SetState(not self.state) end
+	function option:SetText(text) self.text = tostring(text) end
+	function option:GetText() return self.text end
+	function option:SetIcon(icon) self.icon = icon end
+	function option:SetTooltip(text) self.tooltip = text end
+	function option:SetCallback(fn)
+		if typeof(fn) == "function" then self.callback = fn end
+	end
+	function option:SetDisabled(state) self.disabled = state and true or false end
+	function option:IsDisabled() return self.disabled == true end
+	function option:SetVisible(state) self.visible = state ~= false end
+	function option:Destroy()
+		self.destroyed = true
+		library.flags[self.flag] = nil
+	end
+	function option:OnChanged(fn) return addListener(self, fn) end
+	preInitText(option)
+end
+
+local function buttonApi(option)
+	function option:Fire()
+		library.flags[self.flag] = true
+		self.callback()
+		fireListeners(self)
+	end
+	function option:Click() return self:Fire() end
+	function option:SetText(text) self.text = tostring(text) end
+	function option:GetText() return self.text end
+	function option:SetIcon(icon) self.icon = icon end
+	function option:SetTooltip(text) self.tooltip = text end
+	function option:SetCallback(fn)
+		if typeof(fn) == "function" then self.callback = fn end
+	end
+	function option:SetStyle(style, color)
+		self.style = style
+		self.color = color
+	end
+	function option:SetDisabled(state) self.disabled = state and true or false end
+	function option:IsDisabled() return self.disabled == true end
+	function option:SetLoading(state) self.loading = state and true or false end
+	function option:IsLoading() return self.loading == true end
+	function option:SetVisible(state) self.visible = state ~= false end
+	function option:Destroy()
+		self.destroyed = true
+		library.flags[self.flag] = nil
+	end
+	function option:OnClick(fn) return addListener(self, fn) end
+	preInitText(option)
+end
+
+--Vệt sáng quét ngang mặt control khi bấm. Chỉ là UIGradient của chính Frame nên tự theo bo góc, không tràn ra ngoài.
+--Trả về hàm chạy hiệu ứng (bỏ qua ở chế độ lite cho máy yếu).
+local function createSheen(parent, radius)
+	local sheen = library:Create("Frame", {
+		Name = "Sheen",
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0,
+		Parent = parent
+	})
+	corner(sheen, radius)
+	local g = library:Create("UIGradient", {
+		Rotation = 18,
+		Offset = Vector2.new(-1, 0),
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.5, 0.8),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+		Parent = sheen
+	})
+	return function()
+		if library.lite then return end
+		g.Offset = Vector2.new(-1, 0)
+		tween(g, 0.55, {Offset = Vector2.new(1, 0)}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	end
+end
+
+--Toggle: công tắc dạng viên thuốc, núm trượt có dấu tích, vầng sáng khi bật, vạch nhấn bên trái hàng.
+--Cảm ứng: công tắc và vạch nhấn to hơn; cả hàng đều bấm được.
 local function createToggle(option, parent)
-	local onP, hoverV, pressV = option.state and 1 or 0, 0, 0
+	local onP, hoverV, pressV, disV = option.state and 1 or 0, 0, 0, 0
+	local disabled = option.disabled == true or option.Disabled == true
+	option.disabled = disabled
+	option.visible = option.visible ~= false and option.Visible ~= false
+
+	local TRACK_W, TRACK_H = TOUCH and 46 or 40, TOUCH and 26 or 22
+	local PAD = 3
+	local KNOB = TRACK_H - PAD * 2
+	local STRETCH = TOUCH and 6 or 5 --núm dãn ra khi đang nhấn
+	local PILL_H = TOUCH and 20 or 16
 
 	local main = library:Create("TextButton", {
+		Name = "Toggle",
 		LayoutOrder = option.position,
 		Size = UDim2.new(1, 0, 0, ROW_H),
 		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = 1,
+		Visible = option.visible,
 		Parent = parent.content
 	})
 	corner(main, 8)
+	option.Instance = main
+
+	--vạch nhấn bên trái, dài ra khi bật
+	local pill = library:Create("Frame", {
+		Name = "Pill",
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 2, 0.5, 0),
+		Size = UDim2.new(0, 3, 0, 0),
+		BackgroundColor3 = theme.Accent,
+		BackgroundTransparency = 1,
+		Parent = main
+	})
+	corner(pill, 2)
 
 	local icon, shift = rowIcon(option, main, 10, 0.5, 0)
 	local label = library:Create("TextLabel", {
+		Name = "Label",
 		Position = UDim2.new(0, 10 + shift, 0, 0),
-		Size = UDim2.new(1, -66 - shift, 1, 0),
+		Size = UDim2.new(1, -(TRACK_W + 28 + shift), 1, 0),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 13,
@@ -1454,159 +1626,445 @@ local function createToggle(option, parent)
 		Parent = main
 	})
 
+	--vầng sáng mờ quanh công tắc khi bật (bỏ ở chế độ lite)
+	local glow = library:Create("Frame", {
+		Name = "Glow",
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -7, 0.5, 0),
+		Size = UDim2.new(0, TRACK_W + 6, 0, TRACK_H + 6),
+		BackgroundColor3 = theme.Accent,
+		BackgroundTransparency = 1,
+		Visible = not library.lite,
+		Parent = main
+	})
+	corner(glow, (TRACK_H + 6) / 2)
+
 	local track = library:Create("Frame", {
+		Name = "Track",
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -10, 0.5, 0),
-		Size = UDim2.new(0, 38, 0, 20),
+		Size = UDim2.new(0, TRACK_W, 0, TRACK_H),
 		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = 0.86,
 		Parent = main
 	})
-	corner(track, 10)
+	corner(track, TRACK_H / 2)
 	local trackStroke = stroke(track, theme.Fill, 1, 0.85)
 
 	local fill = library:Create("Frame", {
+		Name = "Fill",
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		BackgroundTransparency = 1,
 		Parent = track
 	})
-	corner(fill, 10)
+	corner(fill, TRACK_H / 2)
 	accentGradient(fill, 0)
 
 	local knob = library:Create("Frame", {
+		Name = "Knob",
 		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 3, 0.5, 0),
-		Size = UDim2.new(0, 14, 0, 14),
+		Position = UDim2.new(0, PAD, 0.5, 0),
+		Size = UDim2.new(0, KNOB, 0, KNOB),
 		BackgroundColor3 = theme.SubText,
 		Parent = track
 	})
-	corner(knob, 7)
+	library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = knob}) --luôn tròn kể cả khi núm dãn ra
+	--dấu tích trong núm: chỉ hiện khi bật. Không có icon thì núm trơn.
+	local check = createIcon(knob, {"lucide:check"}, KNOB - 2, theme.Accent)
 
 	local function paint()
 		local q = c01(onP)
-		local w = 14 + 4 * pressV
-		knob.Size = UDim2.new(0, w, 0, 14)
-		knob.Position = UDim2.new(0, mix(3, 35 - w, onP), 0.5, 0)
-		knob.BackgroundColor3 = theme.SubText:Lerp(theme.OnAccent, q)
-		fill.BackgroundTransparency = 1 - q
+		local h, p, dis = hoverV, pressV, disV
+		local active = c01(math.max(q, h))
+
+		local w = KNOB + STRETCH * p
+		knob.Size = UDim2.new(0, w, 0, KNOB)
+		knob.Position = UDim2.new(0, mix(PAD, TRACK_W - PAD - w, onP), 0.5, 0)
+		knob.BackgroundColor3 = theme.SubText:Lerp(theme.Dim, c01(h)):Lerp(theme.OnAccent, q)
+		knob.BackgroundTransparency = fade(0, dis)
+		paintIcon(check, theme.Accent)
+		setIconTransparency(check, fade(1 - c01((q - 0.35) / 0.65), dis))
+
+		track.BackgroundTransparency = fade(c01(0.86 - 0.06 * h), dis)
+		fill.BackgroundTransparency = fade(c01(1 - q + 0.06 * h * q), dis)
 		trackStroke.Color = theme.Fill:Lerp(theme.Accent, q)
-		trackStroke.Transparency = c01(mix(0.85, 0, q))
-		main.BackgroundTransparency = c01(mix(1, 0.94, hoverV))
-		paintIcon(icon, theme.SubText:Lerp(theme.Text, c01(math.max(q, hoverV))))
+		trackStroke.Transparency = fade(c01(mix(mix(0.85, 0.7, h), 0, q)), dis)
+		glow.BackgroundColor3 = theme.Accent
+		glow.BackgroundTransparency = fade(c01(1 - q * (0.16 + 0.06 * h + 0.08 * p)), dis)
+
+		pill.BackgroundColor3 = theme.Accent
+		pill.BackgroundTransparency = fade(c01(1 - q), dis)
+		pill.Size = UDim2.new(0, 3, 0, math.floor(PILL_H * q + 0.5))
+
+		main.BackgroundTransparency = c01(mix(mix(1, 0.94, h), 0.91, p))
+		label.TextColor3 = theme.Dim:Lerp(theme.Text, active)
+		label.TextTransparency = 0.55 * dis
+		paintIcon(icon, theme.SubText:Lerp(theme.Text, active))
+		setIconTransparency(icon, 0.55 * dis)
 	end
 	local onM = motor(onP, function(v) onP = v; paint() end, 18, 0.8)
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
 	local pressM = motor(0, function(v) pressV = v; paint() end, 26, 0.8)
+	local disM = motor(disabled and 1 or 0, function(v) disV = v; paint() end, 20, 1)
 
 	interact(main, function(h, d)
+		if disabled then h, d = false, false end
 		hoverM:Goal(h and 1 or 0)
 		pressM:Goal(d and 1 or 0)
 	end)
 	main.Activated:Connect(function()
+		if disabled then return end
 		option:SetState(not option.state)
 	end)
 	attachTooltip(main, option)
 
-	function option:SetState(state)
+	--SetState(state, silent): silent = true thì chỉ đổi giao diện + flag, không gọi callback / OnChanged
+	function option:SetState(state, silent)
+		if self.destroyed then return end
+		state = state and true or false
 		library.flags[self.flag] = state
 		self.state = state
 		onM:Goal(state and 1 or 0)
-		self.callback(state)
+		if not silent then
+			self.callback(state)
+			fireListeners(self, state)
+		end
+	end
+
+	function option:SetText(text)
+		if self.destroyed then return end
+		self.text = tostring(text)
+		label.Text = self.text
+	end
+
+	--SetIcon(nil) để bỏ icon
+	function option:SetIcon(newIcon)
+		if self.destroyed then return end
+		if icon then icon.holder:Destroy() end
+		self.icon = newIcon
+		icon, shift = rowIcon(self, main, 10, 0.5, 0)
+		label.Position = UDim2.new(0, 10 + shift, 0, 0)
+		label.Size = UDim2.new(1, -(TRACK_W + 28 + shift), 1, 0)
+		paint()
+	end
+
+	function option:SetDisabled(state)
+		if self.destroyed then return end
+		disabled = state and true or false
+		self.disabled = disabled
+		disM:Goal(disabled and 1 or 0)
+		if disabled then
+			hoverM:Goal(0)
+			pressM:Goal(0)
+		end
+	end
+
+	function option:SetVisible(state)
+		if self.destroyed then return end
+		self.visible = state ~= false
+		main.Visible = self.visible
+		if not self.visible then hideTip() end
+	end
+
+	function option:Destroy()
+		if self.destroyed then return end
+		self.destroyed = true
+		library.flags[self.flag] = nil
+		hideTip()
+		main:Destroy()
 	end
 
 	if option.state then
-		task.delay(1, function() option.callback(true) end)
+		task.delay(1, function()
+			if not option.destroyed then option.callback(true) end
+		end)
 	end
 
 	setmetatable(option, {__newindex = function(t, i, v)
 		if i == "Text" then
-			label.Text = tostring(v)
+			option:SetText(v)
 		else
 			rawset(t, i, v)
 		end
 	end})
 end
 
+--Button: AddButton({text, icon, callback, tooltip, style, color, disabled, visible, loading})
+--  style = "default" (mặc định) | "primary" (đặc, màu nhấn) | "danger" (đỏ) | "success" (xanh lá)
+--  color = Color3 tự chọn: nút viền / nền nhạt theo màu đó (kết hợp style = "primary" thì nút đặc màu đó)
 local function createButton(option, parent)
-	local hoverV, pressV = 0, 0
+	local hoverV, pressV, disV, loadV = 0, 0, 0, 0
+	local disabled = option.disabled == true or option.Disabled == true
+	local loading = false
+	option.disabled = disabled
+	option.visible = option.visible ~= false and option.Visible ~= false
+
+	local styleName, tint, solid, tintOn
+	local function resolveStyle()
+		styleName = string.lower(tostring(option.style or option.Style or option.variant or option.Variant or "default"))
+		tint = typeof(option.color) == "Color3" and option.color or nil
+		if not tint then
+			if styleName == "danger" or styleName == "error" or styleName == "red" then
+				tint = library.themes.Crimson
+			elseif styleName == "success" or styleName == "green" then
+				tint = library.themes.Emerald
+			end
+		end
+		solid = styleName == "primary" or styleName == "solid"
+		tintOn = tint and onColor(tint) or nil
+	end
+	resolveStyle()
 
 	local main = library:Create("TextButton", {
+		Name = "Button",
 		LayoutOrder = option.position,
 		Size = UDim2.new(1, 0, 0, BUTTON_H),
 		BackgroundTransparency = 1,
+		Visible = option.visible,
 		Parent = parent.content
 	})
+	option.Instance = main
 
 	local face = library:Create("Frame", {
+		Name = "Face",
 		Size = UDim2.new(1, 0, 1, 0),
-		BackgroundColor3 = theme.Fill,
+		BackgroundColor3 = tint or theme.Fill,
 		BackgroundTransparency = theme.FillAlpha,
 		Parent = main
 	})
 	corner(face, 8)
-	local line = stroke(face, theme.Fill, 1, theme.LineAlpha)
+	local line = stroke(face, tint or theme.Fill, 1, theme.LineAlpha)
+	--viền sáng ở cạnh trên, mờ dần xuống dưới: tạo cảm giác nổi nhẹ (tắt ở kiểu primary)
+	local lineGrad = library:Create("UIGradient", {
+		Rotation = 90,
+		Transparency = NumberSequence.new(0, 0.55),
+		Enabled = not solid,
+		Parent = line
+	})
 
+	--lớp màu đặc: nút primary dùng làm nền, các kiểu còn lại hiện khi nhấn
 	local fill = library:Create("Frame", {
+		Name = "Fill",
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		BackgroundTransparency = 1,
 		Parent = face
 	})
 	corner(fill, 8)
-	accentGradient(fill, 0)
+	local fillGrad = library:Create("UIGradient", {Rotation = 0, Parent = fill})
+
+	--màu theo kiểu nút; tự cập nhật khi đổi accent
+	local function applyColors()
+		face.BackgroundColor3 = tint or theme.Fill
+		line.Color = tint or theme.Fill
+		lineGrad.Enabled = not solid
+		fillGrad.Color = tint and ColorSequence.new(tint, tint:Lerp(Color3.new(0, 0, 0), 0.22)) or accentSeq()
+	end
+	applyColors()
+	onTheme(applyColors)
+
+	local sheen = createSheen(face, 8)
 
 	local label = library:Create("TextLabel", {
+		Name = "Label",
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 13,
 		Font = Enum.Font.GothamSemibold,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		Parent = face
 	})
 
-	--icon nằm cạnh chữ, cả cụm (icon + chữ) căn giữa nút
-	local icon = createIcon(face, option.icon, 16, theme.Text)
-	local function layoutIcon()
-		if not icon then return end
-		local w = textService:GetTextSize(label.Text, 13, Enum.Font.GothamSemibold, Vector2.new(9e9, 9e9)).X
-		label.Position = UDim2.new(0, 12, 0, 0)
-		icon.holder.Position = UDim2.new(0.5, -w / 2 - 4, 0.5, 0)
+	--icon nằm cạnh chữ, cả cụm (icon + chữ) căn giữa nút. Tính lại khi đổi chữ, đổi icon, đổi độ rộng.
+	local ICON_PX, ICON_GAP = 16, 7
+	local icon = createIcon(face, option.icon, ICON_PX, theme.Text)
+	local spin, spinTried, spinConn --vòng xoay khi loading: tạo lúc cần
+	local function layout()
+		local useSpin = loading and spin ~= nil
+		if icon then icon.holder.Visible = not useSpin end
+		if spin then spin.holder.Visible = useSpin end
+		local slot = useSpin and spin or icon
+		if not slot then
+			label.TextXAlignment = Enum.TextXAlignment.Center
+			label.Position = UDim2.new(0, 12, 0, 0)
+			label.Size = UDim2.new(1, -24, 1, 0)
+			return
+		end
+		local textW = textService:GetTextSize(label.Text, 13, Enum.Font.GothamSemibold, Vector2.new(9e9, 9e9)).X + 2
+		local width = main.AbsoluteSize.X > 0 and main.AbsoluteSize.X / library.uiScale or (WIDTH - 16)
+		local labelW = math.max(0, math.min(textW, width - 24 - ICON_PX - ICON_GAP))
+		local group = ICON_PX + ICON_GAP + labelW
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.Position = UDim2.new(0.5, math.floor(-group / 2 + ICON_PX + ICON_GAP + 0.5), 0, 0)
+		label.Size = UDim2.new(0, labelW, 1, 0)
+		slot.holder.Position = UDim2.new(0.5, math.floor(-group / 2 + ICON_PX / 2 + 0.5), 0.5, 0)
 	end
-	layoutIcon()
+	layout()
+	main:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
 
-	--khi nhấn, mặt nút lún vào 1.5px và đổi sang màu nhấn
+	--khi nhấn, mặt nút lún vào 1.5px; kiểu thường / màu nhạt thì lóe màu nhấn, kiểu primary thì tối đi một chút
 	local function paint()
+		local onKey = tintOn or theme.OnAccent
+		local dis = disV
 		local inset = 1.5 * pressV
 		face.Position = UDim2.new(0, inset, 0, inset)
 		face.Size = UDim2.new(1, -2 * inset, 1, -2 * inset)
-		face.BackgroundTransparency = c01(mix(theme.FillAlpha, theme.FillHover, hoverV))
-		line.Transparency = c01(mix(theme.LineAlpha, theme.LineHover, hoverV))
-		fill.BackgroundTransparency = c01(1 - pressV)
-		label.TextColor3 = theme.Text:Lerp(theme.OnAccent, c01(pressV))
+		if solid then
+			face.BackgroundTransparency = 1
+			line.Transparency = 1
+			fill.BackgroundTransparency = fade(c01(mix(mix(0, 0.12, hoverV), 0.26, pressV)), dis)
+			label.TextColor3 = onKey
+		elseif tint then
+			face.BackgroundTransparency = fade(c01(mix(0.9, 0.82, hoverV)), dis)
+			line.Transparency = fade(c01(mix(0.62, 0.35, hoverV)), dis)
+			fill.BackgroundTransparency = c01(1 - pressV)
+			label.TextColor3 = tint:Lerp(Color3.new(1, 1, 1), 0.3):Lerp(onKey, c01(pressV))
+		else
+			face.BackgroundTransparency = fade(c01(mix(theme.FillAlpha, theme.FillHover, hoverV)), dis)
+			line.Transparency = fade(c01(mix(theme.LineAlpha, theme.LineHover, hoverV)), dis)
+			fill.BackgroundTransparency = c01(1 - pressV)
+			label.TextColor3 = theme.Text:Lerp(onKey, c01(pressV))
+		end
+		--vô hiệu hoá mờ cả nút; đang loading thì chữ mờ nhẹ, vòng xoay giữ rõ
+		label.TextTransparency = c01(math.max(0.55 * dis, 0.4 * loadV))
 		paintIcon(icon, label.TextColor3)
+		setIconTransparency(icon, 0.55 * dis)
+		paintIcon(spin, label.TextColor3)
+		setIconTransparency(spin, 0.55 * dis)
 	end
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
 	local pressM = motor(0, function(v) pressV = v; paint() end, 28, 1)
+	local disM = motor(disabled and 1 or 0, function(v) disV = v; paint() end, 20, 1)
+	local loadM = motor(0, function(v) loadV = v; paint() end, 18, 1)
 
 	interact(main, function(h, d)
+		if disabled or loading then h, d = false, false end
 		hoverM:Goal(h and 1 or 0)
 		pressM:Goal(d and 1 or 0)
 	end)
-	main.Activated:Connect(function()
+
+	local function activate()
+		sheen()
 		library.flags[option.flag] = true
 		option.callback()
+		fireListeners(option)
+	end
+	main.Activated:Connect(function()
+		if disabled or loading then return end
+		activate()
 	end)
 	attachTooltip(main, option)
 
+	--Fire() / Click(): bấm nút bằng code (chạy cả khi đang vô hiệu hoá / loading)
+	function option:Fire()
+		if self.destroyed then return end
+		activate()
+	end
+	function option:Click() return self:Fire() end
+
+	function option:SetText(text)
+		if self.destroyed then return end
+		self.text = tostring(text)
+		label.Text = self.text
+		layout()
+	end
+
+	--SetIcon(nil) để bỏ icon
+	function option:SetIcon(newIcon)
+		if self.destroyed then return end
+		if icon then icon.holder:Destroy() end
+		self.icon = newIcon
+		icon = createIcon(face, newIcon, ICON_PX, theme.Text)
+		layout()
+		paint()
+	end
+
+	--SetStyle("primary" | "danger" | "success" | "default", color)
+	function option:SetStyle(style, color)
+		if self.destroyed then return end
+		self.style = style
+		self.color = color
+		resolveStyle()
+		applyColors()
+		paint()
+	end
+
+	function option:SetDisabled(state)
+		if self.destroyed then return end
+		disabled = state and true or false
+		self.disabled = disabled
+		disM:Goal(disabled and 1 or 0)
+		if disabled then
+			hoverM:Goal(0)
+			pressM:Goal(0)
+		end
+	end
+
+	--SetLoading(true): hiện vòng xoay thay icon, chặn bấm. Dùng khi callback chạy lâu / bất đồng bộ.
+	local function stopSpin()
+		if spinConn then
+			spinConn:Disconnect()
+			spinConn = nil
+		end
+		if spin then spin.holder.Rotation = 0 end
+	end
+	function option:SetLoading(state)
+		if self.destroyed then return end
+		state = state and true or false
+		if state == loading then return end
+		loading = state
+		self.loading = state
+		if state and not spinTried then
+			spinTried = true
+			spin = createIcon(face, {"lucide:loader-circle", "lucide:loader-2", "lucide:loader"}, ICON_PX, theme.Text)
+		end
+		if state then
+			hoverM:Goal(0)
+			pressM:Goal(0)
+			if spin and not spinConn then
+				spinConn = runService.Heartbeat:Connect(function(dt)
+					spin.holder.Rotation = (spin.holder.Rotation + (dt or 1 / 60) * 420) % 360
+				end)
+			end
+		else
+			stopSpin()
+		end
+		loadM:Goal(state and 1 or 0)
+		layout()
+		paint()
+	end
+
+	function option:SetVisible(state)
+		if self.destroyed then return end
+		self.visible = state ~= false
+		main.Visible = self.visible
+		if not self.visible then hideTip() end
+	end
+
+	function option:Destroy()
+		if self.destroyed then return end
+		self.destroyed = true
+		library.flags[self.flag] = nil
+		stopSpin()
+		hideTip()
+		main:Destroy()
+	end
+
 	setmetatable(option, {__newindex = function(t, i, v)
 		if i == "Text" then
-			label.Text = tostring(v)
-			layoutIcon()
+			option:SetText(v)
 		else
 			rawset(t, i, v)
 		end
 	end})
+
+	--loading = true từ lúc khai báo (hoặc đặt bằng option:SetLoading(true) trước Init)
+	if option.loading == true then
+		option.loading = false
+		option:SetLoading(true)
+	end
 end
 
 local function formatKey(key)
@@ -2734,6 +3192,7 @@ local function getFnctions(parent)
 		option.flag = option.flag or option.text
 		library.flags[option.flag] = option.state
 		table.insert(self.options, option)
+		toggleApi(option)
 
 		return option
 	end
@@ -2747,6 +3206,7 @@ local function getFnctions(parent)
 		option.position = #self.options
 		option.flag = option.flag or option.text
 		table.insert(self.options, option)
+		buttonApi(option)
 
 		return option
 	end

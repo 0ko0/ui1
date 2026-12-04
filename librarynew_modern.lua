@@ -52,6 +52,27 @@
 		tg.Instance / bt.Instance = GuiObject gốc (có sau Init).  silent = true: chỉ đổi giao diện + flag, không gọi callback.
 		Trước Init các hàm chỉ đặt dữ liệu ban đầu (SetState trước Init không gọi callback; Fire trước Init thì có). Callback / OnChanged / OnClick lỗi chỉ in cảnh báo, không làm hỏng UI.
 		Style: "primary" = nút đặc màu nhấn, "danger" = đỏ, "success" = xanh lá, color = tự chọn màu. Bấm nút có vệt sáng quét qua (tắt khi library.lite = true).
+	Mới trong v4.2 (AddSlider & AddList viết lại) - mọi hàm dùng được cả trước lẫn sau library:Init(), callback / listener lỗi chỉ in cảnh báo:
+		local sl = window:AddSlider({text = "Tốc độ", min = 0, max = 100, value = 16, step = 1, default = 16, suffix = " st", icon = "lucide:gauge", tooltip = "...",
+			callback = function(value) end})
+			dual = true                      -- hai núm: value = đầu dưới, value2 = đầu trên, minGap = khoảng cách tối thiểu; callback(thấp, cao); flag = {thấp, cao}
+			decimals = 2, prefix = "$", suffix = "%", thousands = true, format = function(v) return v .. "x" end  (hoặc "%.1f s")
+			marks = {0, 25, 50}  hoặc  {[0] = "Tắt", [100] = "Max"}  hoặc  {{value = 50, label = "Giữa"}};  snapToMarks = true;  showRange = true (nhãn min / max)
+			buttons = true (nút - / +, giữ để lặp)   editable = false (khoá ô nhập)   resettable = false (ẩn nút đặt lại)   bubble = false (tắt bóng giá trị khi kéo)
+			live = false (chỉ gọi callback khi thả tay)   fillFrom = 0 (thanh màu bắt đầu từ giá trị này, hợp với thang âm)   disabled / visible
+			Thao tác: kéo / chạm thanh; gõ số vào ô giá trị (dual: "20-80"); giữ Shift khi kéo = chỉnh chậm 10 lần; chuột phải lên thanh hoặc bấm nút xoay = về mặc định
+			sl:SetValue(v, silent)  sl:SetValue(thấp, cao, silent)  sl:GetValue()  sl:Reset(silent)  sl:SetDefault  sl:SetRange(min, max)  sl:SetMin / SetMax / SetStep
+			sl:SetMarks(marks, snap)  sl:SetShowRange  sl:SetButtons  sl:SetSuffix / SetPrefix / SetDecimals / SetFormat  sl:SetEditable
+			sl:SetText / GetText / SetIcon / SetTooltip / SetCallback / SetDisabled / IsDisabled / SetVisible / Destroy   sl:OnChanged(fn)  sl:OnRelease(fn) -> {Disconnect}
+		local ls = window:AddList({text = "Chế độ", values = {"A", "B", {name = "C", value = 3, icon = "lucide:zap", description = "mô tả", disabled = false, color = Color3}}, value = "A",
+			callback = function(value, key) end})
+			multi = true                     -- chọn nhiều: value = {"A", "B"}; callback(danhSách, mụcVừaĐổi, đangChọn); flag = mảng tên mục
+			search = true | false (mặc định tự hiện khi > 7 mục)   sort = true   nullable = true (bấm lại mục đang chọn để bỏ chọn)   closeOnSelect   maxVisible = 5
+			placeholder, searchPlaceholder, emptyText, selectAllText, clearText   actions = false (ẩn Chọn tất cả / Bỏ chọn)   disabled / visible
+			Mục dạng bảng: callback nhận field value nếu có, không thì tên mục. Tên mục là khoá (trùng tên thì thêm field key). Enter trong ô tìm kiếm = chọn mục đầu tiên khớp.
+			ls:SetValue(v, silent)  ls:GetValue()  ls:GetSelected()  ls:Select / Deselect / Toggle / IsSelected  ls:SelectAll / ClearSelection
+			ls:AddValue(v)  ls:AddValues(list)  ls:RemoveValue(v)  ls:SetValues(list) (= Refresh)  ls:Clear()  ls:GetItems()  ls:HasValue(v)  ls:SetItemDisabled(v, bool)
+			ls:SetPlaceholder / SetSearch / SetText / SetIcon / SetTooltip / SetCallback / SetDisabled / SetVisible / Open / Close / Destroy   ls:OnChanged(fn) -> {Disconnect}
 ]]
 
 local library = {
@@ -2256,31 +2277,597 @@ local function createBind(option, parent)
 	end})
 end
 
+--[[ ============================================================================
+	SLIDER & LIST v4.2  (AddSlider / AddList viết lại)
+	Cả hai dùng chung một cách làm: dữ liệu + API nằm ở option (dùng được cả TRƯỚC lẫn SAU library:Init()),
+	giao diện chỉ đăng ký option._ui để nhận cập nhật. Callback / listener lỗi chỉ in cảnh báo, không làm hỏng UI.
+============================================================================ ]]
+
+--Gọi hàm của người dùng an toàn
+local function safeCall(what, fn, ...)
+	if typeof(fn) ~= "function" then return end
+	local ok, err = pcall(fn, ...)
+	if not ok then
+		warn("[Tora UI] " .. what .. " lỗi: " .. tostring(err))
+	end
+end
+
+--Sự kiện riêng của option (OnRelease...): trả về {Disconnect}
+local function addEvent(option, name, fn)
+	if typeof(fn) ~= "function" then return {Disconnect = function() end} end
+	option.events = option.events or {}
+	local list = option.events[name]
+	if not list then
+		list = {}
+		option.events[name] = list
+	end
+	local entry = {fn = fn}
+	table.insert(list, entry)
+	return {Disconnect = function()
+		for i, e in ipairs(list) do
+			if e == entry then
+				table.remove(list, i)
+				break
+			end
+		end
+	end}
+end
+
+local function fireEvent(option, name, ...)
+	local list = option.events and option.events[name]
+	if not list then return end
+	local copy = {}
+	for i, e in ipairs(list) do copy[i] = e end
+	for _, e in ipairs(copy) do
+		safeCall("sự kiện " .. name, e.fn, ...)
+	end
+end
+
+--Biểu tượng nhỏ: ưu tiên icon, không có icon thì tự vẽ bằng thanh (kind = "minus" | "plus" | "x")
+local function glyph(parent, names, kind, size, color)
+	local icon = createIcon(parent, names, size, color)
+	if icon then
+		return {
+			holder = icon.holder,
+			paint = function(c) paintIcon(icon, c) end,
+			fade = function(t) setIconTransparency(icon, t) end,
+			destroy = function() icon.holder:Destroy() end,
+		}
+	end
+	local holder = library:Create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		Size = UDim2.new(0, size, 0, size),
+		BackgroundTransparency = 1,
+		Parent = parent
+	})
+	local bars = {}
+	local len = math.max(6, math.floor(size * 0.8))
+	local function bar(w, h, rot)
+		local f = library:Create("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			Size = UDim2.new(0, w, 0, h),
+			Rotation = rot or 0,
+			BackgroundColor3 = color,
+			Parent = holder
+		})
+		corner(f, 1)
+		bars[#bars + 1] = f
+	end
+	if kind == "minus" then
+		bar(len, 2)
+	elseif kind == "plus" then
+		bar(len, 2)
+		bar(2, len)
+	else
+		bar(len, 2, 45)
+		bar(len, 2, -45)
+	end
+	return {
+		holder = holder,
+		paint = function(c)
+			for _, b in ipairs(bars) do b.BackgroundColor3 = c end
+		end,
+		fade = function(t)
+			for _, b in ipairs(bars) do b.BackgroundTransparency = t end
+		end,
+		destroy = function() holder:Destroy() end,
+	}
+end
+
+--Số: nhóm hàng nghìn, tách số từ chuỗi người dùng gõ
+local function groupThousands(s)
+	local sign, int, rest = string.match(s, "^([-+]?)(%d+)(.*)$")
+	if not int then return s end
+	local rev = string.reverse(int)
+	rev = (string.gsub(rev, "(%d%d%d)", "%1,"))
+	rev = (string.gsub(rev, ",$", ""))
+	return sign .. string.reverse(rev) .. rest
+end
+
+--"20", "20-80", "20 – 80", "1,5", "50%"... -> {số, số}
+local function parseNumbers(text, thousands)
+	text = tostring(text)
+	if thousands then
+		text = (string.gsub(text, ",", ""))
+	else
+		text = (string.gsub(text, ",", "."))
+	end
+	text = (string.gsub(text, "\226\128[\147\148]", "-")) --gạch ngang dài (en / em dash)
+	local a, b = string.match(text, "^%s*([-+]?%d*%.?%d+)%s*[~:%-]%s*([-+]?%d*%.?%d+)%s*$")
+	if a and b and tonumber(a) and tonumber(b) then
+		return {tonumber(a), tonumber(b)}
+	end
+	local out = {}
+	for token in string.gmatch(text, "[-+]?%d*%.?%d+") do
+		local n = tonumber(token)
+		if n then out[#out + 1] = n end
+	end
+	return out
+end
+
+--============================== SLIDER: DỮ LIỆU + API ==============================
+--AddSlider({
+--  text, icon, min, max, value, step (= float, increment), default, flag, callback(value | low, high), tooltip,
+--  dual = true (hai núm: value = đầu dưới, value2 = đầu trên, minGap = khoảng cách tối thiểu),
+--  decimals, prefix, suffix, thousands, format = function(v) -> chuỗi | "%.1f s",
+--  marks = {0, 25, 50} | {[0] = "Tắt", [100] = "Max"} | {{value = 50, label = "Giữa"}}, snapToMarks, showRange,
+--  editable (ô nhập số, mặc định true), resettable (nút đặt lại, mặc định true), buttons (nút - / + ), bubble (bóng giá trị khi kéo),
+--  live = false (chỉ gọi callback khi thả tay), fillFrom (số - thanh màu bắt đầu từ đó), disabled, visible
+--})
+local function sliderSnap(option, v)
+	v = tonumber(v)
+	if v == nil or v ~= v then v = option.min end
+	local min, max, step = option.min, option.max, option.step
+	if v <= min then return min end
+	if v >= max then return max end
+	local marks = option.markValues
+	if option.snapToMarks and marks and #marks > 0 then
+		local best, bestD = marks[1], math.huge
+		for _, m in ipairs(marks) do
+			local d = math.abs(m - v)
+			if d < bestD then best, bestD = m, d end
+		end
+		return best
+	end
+	local r = min + math.floor((v - min) / step + 0.5) * step
+	if r >= max then return max end
+	if r <= min then return min end
+	r = tonumber(string.format("%." .. (option._dec or 0) .. "f", r)) or r
+	if r == 0 then return 0 end
+	return r
+end
+
+local function sliderText(option, v)
+	local f = option.format
+	if typeof(f) == "function" then
+		local ok, s = pcall(f, v)
+		if ok and s ~= nil then return tostring(s) end
+	elseif typeof(f) == "string" and f ~= "" then
+		local ok, s = pcall(string.format, f, v)
+		if ok then return s end
+	end
+	local s
+	if tonumber(option.decimals) then
+		s = string.format("%." .. math.clamp(math.floor(option.decimals), 0, 8) .. "f", v)
+	else
+		s = tostring(v)
+	end
+	if option.thousands then s = groupThousands(s) end
+	return (option.prefix ~= nil and tostring(option.prefix) or "") .. s .. (option.suffix ~= nil and tostring(option.suffix) or "")
+end
+
+local function sliderBuildMarks(option)
+	local list = {}
+	local src = option.marks
+	if type(src) == "table" then
+		for k, v in pairs(src) do
+			if type(v) == "table" then
+				local val = tonumber(v.value or v.Value or v[1])
+				local label = v.label or v.Label or v.text or v.Text or v[2]
+				if val then list[#list + 1] = {value = val, label = label ~= nil and tostring(label) or nil} end
+			elseif type(k) == "number" and type(v) == "string" then
+				list[#list + 1] = {value = k, label = v}
+			elseif type(v) == "number" then
+				list[#list + 1] = {value = v}
+			end
+		end
+	end
+	local kept = {}
+	for _, m in ipairs(list) do
+		if m.value >= option.min and m.value <= option.max then kept[#kept + 1] = m end
+	end
+	list = kept
+	if option.showRange then
+		local function ensure(val)
+			for _, m in ipairs(list) do
+				if m.value == val then
+					m.label = m.label or sliderText(option, val)
+					return
+				end
+			end
+			list[#list + 1] = {value = val, label = sliderText(option, val), hidden = true}
+		end
+		ensure(option.min)
+		ensure(option.max)
+	end
+	table.sort(list, function(a, b) return a.value < b.value end)
+	while #list > 40 do table.remove(list) end
+	option._marks = list
+	option.markValues = {}
+	for _, m in ipairs(list) do
+		if not m.hidden then option.markValues[#option.markValues + 1] = m.value end
+	end
+end
+
+local function sliderMeta(option)
+	option._dec = math.max(decimalsOf(option.step), decimalsOf(option.min))
+	sliderBuildMarks(option)
+end
+
+local function sliderWriteFlag(option)
+	if option.dual then
+		library.flags[option.flag] = {option.value, option.value2} --mảng thuần để JSONEncode lưu config được
+	else
+		library.flags[option.flag] = option.value
+	end
+end
+
+local function sliderInit(option)
+	local min = tonumber(option.min) or 0
+	local max = tonumber(option.max)
+	if max == nil then max = min + 100 end
+	if min > max then min, max = max, min end
+	if min == max then max = min + 1 end
+	option.min, option.max = min, max
+
+	local step = tonumber(option.step) or tonumber(option.float) or tonumber(option.increment)
+	if not step or step <= 0 then
+		step = (max - min) <= 1 and 0.01 or 1 --khoảng 0..1 mà bước 1 thì vô nghĩa
+	end
+	option.step, option.float = step, step
+	option.dual = option.dual == true or option.range == true
+	sliderMeta(option)
+
+	local d1, d2
+	if type(option.default) == "table" then
+		d1, d2 = tonumber(option.default[1]), tonumber(option.default[2])
+	else
+		d1 = tonumber(option.default)
+	end
+	local v1, v2 = tonumber(option.value), tonumber(option.value2)
+	if type(option.value) == "table" then
+		v1, v2 = tonumber(option.value[1]), tonumber(option.value[2])
+	end
+	option.value = sliderSnap(option, v1 or d1 or min)
+	if option.dual then
+		option.value2 = sliderSnap(option, v2 or d2 or max)
+		if option.value > option.value2 then
+			option.value, option.value2 = option.value2, option.value
+		end
+		option.default2 = sliderSnap(option, d2 or option.value2)
+	else
+		option.value2 = nil
+	end
+	option.default = sliderSnap(option, d1 or option.value)
+	sliderWriteFlag(option)
+end
+
+local function sliderEmit(option)
+	if option.live == false and option._dragging then
+		option._pending = true --chỉ gọi một lần khi thả tay
+		return
+	end
+	if option.dual then
+		safeCall("callback", option.callback, option.value, option.value2)
+		fireListeners(option, option.value, option.value2)
+	else
+		safeCall("callback", option.callback, option.value)
+		fireListeners(option, option.value)
+	end
+end
+
+--which: 1 / 2 = đang kéo đầu dưới / đầu trên (không cho hai đầu vượt nhau)
+local function sliderCommit(option, lo, hi, silent, force, which)
+	local nlo, nhi = option.value, option.value2
+	if lo ~= nil then nlo = sliderSnap(option, lo) end
+	if option.dual then
+		if hi ~= nil then nhi = sliderSnap(option, hi) end
+		local gap = tonumber(option.minGap) or 0
+		if which == 1 then
+			nlo = math.max(option.min, math.min(nlo, nhi - gap))
+		elseif which == 2 then
+			nhi = math.min(option.max, math.max(nhi, nlo + gap))
+		else
+			if nlo > nhi then nlo, nhi = nhi, nlo end
+			if nhi - nlo < gap then
+				nhi = math.min(option.max, nlo + gap)
+				nlo = math.max(option.min, math.min(nlo, nhi - gap))
+			end
+		end
+	end
+	local changed = nlo ~= option.value or (option.dual and nhi ~= option.value2) or false
+	option.value = nlo
+	if option.dual then option.value2 = nhi end
+	sliderWriteFlag(option)
+	local ui = option._ui
+	if ui then ui.update() end
+	if not silent and (changed or force) then
+		sliderEmit(option)
+	end
+	return changed
+end
+
+local function sliderApi(option)
+	--SetValue(v, silent) | dual: SetValue(low, high, silent) | SetValue({low, high}, silent)
+	function option:SetValue(a, b, c)
+		if self.destroyed then return end
+		local lo, hi, silent
+		if self.dual then
+			if type(a) == "table" then
+				lo = tonumber(a[1] or a.Low or a.low or a.Min or a.min)
+				hi = tonumber(a[2] or a.High or a.high or a.Max or a.max)
+				silent = b
+			elseif type(b) == "number" then
+				lo, hi, silent = tonumber(a), b, c
+			else
+				lo, silent = tonumber(a), b
+			end
+		else
+			lo, silent = tonumber(a), b
+		end
+		if lo == nil and hi == nil then return end
+		sliderCommit(self, lo, hi, silent, true)
+	end
+	option.SetValues = option.SetValue
+	function option:GetValue()
+		if self.dual then return self.value, self.value2 end
+		return self.value
+	end
+	function option:GetValues() return self.value, self.value2 end
+	function option:Reset(silent)
+		if self.destroyed then return end
+		sliderCommit(self, self.default, self.dual and self.default2 or nil, silent, true)
+	end
+	function option:SetDefault(a, b)
+		self.default = sliderSnap(self, a)
+		if self.dual then self.default2 = sliderSnap(self, b or self.default2) end
+		if self._ui then self._ui.update() end
+	end
+	function option:SetRange(min, max, silent)
+		if self.destroyed then return end
+		min, max = tonumber(min) or self.min, tonumber(max) or self.max
+		if min > max then min, max = max, min end
+		if min == max then max = min + 1 end
+		self.min, self.max = min, max
+		sliderMeta(self)
+		self.default = sliderSnap(self, self.default)
+		if self.dual then self.default2 = sliderSnap(self, self.default2) end
+		if self._ui then self._ui.layout() end
+		sliderCommit(self, self.value, self.dual and self.value2 or nil, silent, false)
+	end
+	function option:SetMin(v, silent) self:SetRange(v, self.max, silent) end
+	function option:SetMax(v, silent) self:SetRange(self.min, v, silent) end
+	function option:SetStep(step, silent)
+		if self.destroyed then return end
+		step = tonumber(step)
+		if not step or step <= 0 then return end
+		self.step, self.float = step, step
+		sliderMeta(self)
+		sliderCommit(self, self.value, self.dual and self.value2 or nil, silent, false)
+		if self._ui then self._ui.layout() end
+	end
+	function option:SetMarks(marks, snap)
+		self.marks = marks
+		if snap ~= nil then self.snapToMarks = snap and true or false end
+		sliderBuildMarks(self)
+		if self._ui then self._ui.layout() end
+	end
+	function option:SetShowRange(state)
+		self.showRange = state and true or false
+		sliderBuildMarks(self)
+		if self._ui then self._ui.layout() end
+	end
+	function option:SetButtons(state)
+		self.buttons = state and true or false
+		if self._ui then self._ui.layout() end
+	end
+	local function refresh(self)
+		if self._ui then self._ui.update() end
+	end
+	function option:SetSuffix(s) self.suffix = s; sliderBuildMarks(self); refresh(self); if self._ui then self._ui.layout() end end
+	function option:SetPrefix(s) self.prefix = s; sliderBuildMarks(self); refresh(self); if self._ui then self._ui.layout() end end
+	function option:SetDecimals(n) self.decimals = n; sliderBuildMarks(self); refresh(self); if self._ui then self._ui.layout() end end
+	function option:SetFormat(f) self.format = f; sliderBuildMarks(self); refresh(self); if self._ui then self._ui.layout() end end
+	function option:SetText(text)
+		self.text = tostring(text)
+		if self._ui then self._ui.text() end
+	end
+	function option:GetText() return self.text end
+	function option:SetIcon(icon)
+		self.icon = icon
+		if self._ui then self._ui.icon() end
+	end
+	function option:SetTooltip(text) self.tooltip = text end
+	function option:SetCallback(fn)
+		if typeof(fn) == "function" then self.callback = fn end
+	end
+	function option:SetEditable(state)
+		self.editable = state ~= false
+		if self._ui then self._ui.editable() end
+	end
+	function option:SetDisabled(state)
+		if self.destroyed then return end
+		self.disabled = state and true or false
+		if self._ui then self._ui.disabled(self.disabled) end
+	end
+	function option:IsDisabled() return self.disabled == true end
+	function option:SetVisible(state)
+		if self.destroyed then return end
+		self.visible = state ~= false
+		if self._ui then self._ui.visible() end
+	end
+	function option:Destroy()
+		if self.destroyed then return end
+		self.destroyed = true
+		library.flags[self.flag] = nil
+		if self._ui then self._ui.destroy() end
+	end
+	function option:OnChanged(fn) return addListener(self, fn) end
+	function option:OnRelease(fn) return addEvent(self, "release", fn) end
+	setmetatable(option, {__newindex = function(t, i, v)
+		if i == "Text" then
+			option:SetText(v)
+		else
+			rawset(t, i, v)
+		end
+	end})
+end
+
+--============================== SLIDER: GIAO DIỆN ==============================
+--Kéo slider dùng chung một bộ kết nối toàn cục (nhiều slider cũng chỉ tốn 2 kết nối)
+local sliderDrag = {}
+local function ensureSliderHooks()
+	if sliderDrag.hooked then return end
+	sliderDrag.hooked = true
+	bind(inputService.InputChanged, function(input)
+		local a = sliderDrag.active
+		if not a then return end
+		if input.UserInputType == moveInput or (input.UserInputType == touchInput and input == a.input) then
+			a.move(input)
+		end
+	end)
+	bind(inputService.InputEnded, function(input)
+		if not isPress(input) then return end
+		local a = sliderDrag.active
+		if a and (input.UserInputType ~= touchInput or input == a.input) then
+			sliderDrag.active = nil
+			a.stop()
+		end
+		local hold = sliderDrag.hold
+		if hold then
+			sliderDrag.hold = nil
+			hold()
+		end
+	end)
+end
+
+--Bóng hiện giá trị nổi phía trên núm khi đang kéo (dùng chung, nằm trên cùng nên không bị cắt)
+local bubble = {}
+local function ensureBubble()
+	if bubble.frame or not library.root then return end
+	local frame = library:Create("Frame", {
+		Name = "SliderBubble",
+		ZIndex = POPUP_Z + 6,
+		AnchorPoint = Vector2.new(0.5, 1),
+		Size = UDim2.new(0, 44, 0, 24),
+		BackgroundColor3 = theme.Accent,
+		BackgroundTransparency = 1,
+		Visible = false,
+		Parent = library.root
+	})
+	corner(frame, 7)
+	local scale = library:Create("UIScale", {Scale = 0.82, Parent = frame})
+	local arrow = library:Create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 1, -1),
+		Size = UDim2.new(0, 9, 0, 9),
+		Rotation = 45,
+		BackgroundColor3 = theme.Accent,
+		BackgroundTransparency = 1,
+		Parent = frame
+	})
+	local label = library:Create("TextLabel", {
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		TextSize = 12,
+		Font = Enum.Font.GothamBold,
+		TextColor3 = theme.OnAccent,
+		TextTransparency = 1,
+		Parent = frame
+	})
+	bubble.frame, bubble.label = frame, label
+	bubble.motor = motor(0, function(v)
+		frame.Visible = v > 0.02
+		local t = c01(1 - v)
+		frame.BackgroundTransparency = t
+		arrow.BackgroundTransparency = t
+		label.TextTransparency = t
+		scale.Scale = 0.82 + 0.18 * c01(v)
+		frame.BackgroundColor3 = theme.Accent
+		arrow.BackgroundColor3 = theme.Accent
+		label.TextColor3 = theme.OnAccent
+	end, 26, 1)
+end
+
+--px, py: toạ độ pixel thật (màn hình) của điểm mà bóng chỉ vào
+local function placeBubble(text, px, py)
+	ensureBubble()
+	if not bubble.frame then return end
+	local w = math.max(34, textService:GetTextSize(text, 12, Enum.Font.GothamBold, Vector2.new(9e9, 9e9)).X + 20)
+	local origin = library.origin and library.origin.AbsolutePosition or Vector2.new(0, 0)
+	local scale = library.uiScale
+	local rx, ry = (px - origin.X) / scale, (py - origin.Y) / scale
+	local screen = screenSize()
+	rx = math.clamp(rx, w / 2 + 4, math.max(w / 2 + 4, screen.X - w / 2 - 4))
+	bubble.label.Text = text
+	bubble.frame.Size = UDim2.new(0, w, 0, 24)
+	bubble.frame.Position = UDim2.fromOffset(rx, ry)
+	bubble.motor:Goal(1)
+end
+
+local function hideBubble()
+	if bubble.motor then bubble.motor:Goal(0) end
+end
+
 local function createSlider(option, parent)
-	local sliding, activeInput
-	local fracV, hoverV, slideV = 0, 0, 0
-	local KNOB, KNOB_BIG = TOUCH and 16 or 12, TOUCH and 22 or 17
+	local TRACK_H = TOUCH and 8 or 6
+	local KNOB, KNOB_BIG = TOUCH and 16 or 13, TOUCH and 24 or 19
+	local LABEL_H = 14
+	local BTN = TOUCH and 26 or 22
+	local RESET = TOUCH and 24 or 20
+	local dual = option.dual == true
+	local disabled = option.disabled == true or option.Disabled == true
+	option.disabled = disabled
+	option.visible = option.visible ~= false and option.Visible ~= false
+
+	local fracA, fracB = 0, 1
+	local hoverV, slideV, disV, resetV, focusV = 0, 0, 0, 0, 0
+	local sliding, activeThumb = false, 1
+	local precise, anchorX, anchorF = false, 0, 0
+	local focused, resetShown, buttonsOn = false, false, false
+	local holdToken = 0
+	local rowH, insetL, insetR = SLIDER_H, 12, 12
+	local pillW = dual and 80 or 52
+	local tickNodes, labelNodes = {}, {}
+	local stepL, stepR
+	local paint, endSlide, updateBubble, layoutAll, holdStep, resetM
 
 	local function getRange()
 		local r = option.max - option.min
 		return r == 0 and 1 or r
 	end
-
 	local function frac(v)
 		return (v - option.min) / getRange()
 	end
 
 	local main = library:Create("Frame", {
+		Name = "Slider",
 		LayoutOrder = option.position,
 		Size = UDim2.new(1, 0, 0, SLIDER_H),
+		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = 1,
+		Visible = option.visible,
 		Parent = parent.content
 	})
+	corner(main, 8)
+	option.Instance = main
 
 	local icon, shift = rowIcon(option, main, 10, 0, 5 + VALUE_H / 2)
 	local title = library:Create("TextLabel", {
 		Position = UDim2.new(0, 10 + shift, 0, 5),
-		Size = UDim2.new(1, -84 - shift, 0, VALUE_H),
+		Size = UDim2.new(1, -90, 0, VALUE_H),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 13,
@@ -2289,166 +2876,974 @@ local function createSlider(option, parent)
 		Parent = main
 	})
 
-	local valueRound = library:Create("Frame", {
+	--nút đặt lại (chỉ hiện khi giá trị khác mặc định)
+	local resetBtn = library:Create("TextButton", {
+		Name = "Reset",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -(8 + pillW + 6), 0, 5 + (VALUE_H - RESET) / 2),
+		Size = UDim2.new(0, RESET, 0, RESET),
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = 1,
+		Visible = false,
+		Parent = main
+	})
+	corner(resetBtn, RESET / 2)
+	local resetGlyph = glyph(resetBtn, {"lucide:rotate-ccw", "lucide:undo-2", "lucide:refresh-ccw"}, "x", RESET - 8, theme.SubText)
+
+	--ô giá trị (gõ số trực tiếp)
+	local pill = library:Create("Frame", {
+		Name = "Value",
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, -8, 0, 5),
-		Size = UDim2.new(0, 58, 0, VALUE_H),
+		Size = UDim2.new(0, pillW, 0, VALUE_H),
 		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = theme.FillAlpha,
 		Parent = main
 	})
-	corner(valueRound, 6)
-	local valueStroke = stroke(valueRound, theme.Fill, 1, theme.LineAlpha)
-
+	corner(pill, 6)
+	local pillStroke = stroke(pill, theme.Fill, 1, theme.LineAlpha)
 	local inputvalue = library:Create("TextBox", {
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundTransparency = 1,
-		Text = tostring(option.value),
+		Text = "",
 		TextSize = 12,
 		Font = Enum.Font.GothamBold,
 		ClearTextOnFocus = false,
-		Parent = valueRound
+		Parent = pill
 	})
 
+	local trackY = SLIDER_H - 14
 	local track = library:Create("Frame", {
-		Position = UDim2.new(0, 10, 0, SLIDER_H - 14),
-		Size = UDim2.new(1, -20, 0, TOUCH and 8 or 6),
+		Name = "Track",
+		Position = UDim2.new(0, insetL, 0, trackY),
+		Size = UDim2.new(1, -(insetL + insetR), 0, TRACK_H),
 		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = 0.88,
 		Parent = main
 	})
-	corner(track, TOUCH and 4 or 3)
-
+	corner(track, TRACK_H / 2)
 	local fill = library:Create("Frame", {
+		Name = "Fill",
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		Parent = track
 	})
-	corner(fill, TOUCH and 4 or 3)
+	corner(fill, TRACK_H / 2)
 	accentGradient(fill, 0)
-
-	local knob = library:Create("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Size = UDim2.new(0, KNOB, 0, KNOB),
-		BackgroundColor3 = Color3.new(1, 1, 1),
+	local ticks = library:Create("Frame", {
+		Name = "Ticks",
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
 		Parent = track
 	})
-	corner(knob, 8)
-	local knobStroke = stroke(knob, theme.Background, 2, 0)
-
-	local hitH = TOUCH and 30 or 24
-	local hit = library:Create("Frame", {
-		Position = UDim2.new(0, 0, 0, SLIDER_H - hitH),
-		Size = UDim2.new(1, 0, 0, hitH),
+	local labels = library:Create("Frame", {
+		Name = "Labels",
+		Position = UDim2.new(0, insetL, 0, trackY + TRACK_H + 5),
+		Size = UDim2.new(1, -(insetL + insetR), 0, 12),
 		BackgroundTransparency = 1,
 		Parent = main
 	})
 
-	local function paint()
-		local zero = frac(math.clamp(0, option.min, option.max))
-		local a, b = math.min(zero, fracV), math.max(zero, fracV)
-		fill.Position = UDim2.new(a, 0, 0, 0)
-		fill.Size = UDim2.new(b - a, 0, 1, 0)
-		local grow = c01(slideV + hoverV * 0.6)
-		local sz = mix(KNOB, KNOB_BIG, grow)
-		knob.Size = UDim2.new(0, sz, 0, sz)
-		knob.Position = UDim2.new(fracV, 0, 0.5, 0)
-		knobStroke.Color = theme.Background
-		valueStroke.Color = theme.Fill:Lerp(theme.Accent, c01(slideV))
-		valueStroke.Transparency = c01(mix(theme.LineAlpha, 0, c01(slideV)))
-		paintIcon(icon, theme.SubText:Lerp(theme.Text, c01(math.max(slideV, hoverV))))
+	local function makeKnob()
+		local halo = library:Create("Frame", {
+			Name = "Halo",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Size = UDim2.new(0, KNOB_BIG + 12, 0, KNOB_BIG + 12),
+			BackgroundColor3 = theme.Accent,
+			BackgroundTransparency = 1,
+			Visible = not library.lite,
+			Parent = track
+		})
+		library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = halo})
+		local knob = library:Create("Frame", {
+			Name = "Knob",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Size = UDim2.new(0, KNOB, 0, KNOB),
+			BackgroundColor3 = Color3.new(1, 1, 1),
+			Parent = track
+		})
+		library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = knob})
+		local ring = stroke(knob, theme.Background, 2, 0)
+		return {halo = halo, knob = knob, ring = ring}
 	end
-	local valueM = motor(frac(option.value), function(v) fracV = v; paint() end, 30, 1)
+	local thumbA = makeKnob()
+	local thumbB = dual and makeKnob() or nil
+
+	local hit = library:Create("Frame", {
+		Name = "Hit",
+		BackgroundTransparency = 1,
+		Parent = main
+	})
+
+	--nút - / + (chỉ khi buttons = true, một núm)
+	local function makeStep(kind)
+		local b = library:Create("TextButton", {
+			Name = kind,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Size = UDim2.new(0, BTN, 0, BTN),
+			BackgroundColor3 = theme.Fill,
+			BackgroundTransparency = theme.FillAlpha,
+			Parent = main
+		})
+		corner(b, BTN / 2)
+		local s = stroke(b, theme.Fill, 1, theme.LineAlpha)
+		local g = glyph(b, {kind == "minus" and "lucide:minus" or "lucide:plus"}, kind, 12, theme.Dim)
+		return {button = b, stroke = s, glyph = g, hover = 0, dir = kind == "minus" and -1 or 1}
+	end
+
+	--giá trị hiển thị
+	local function editText()
+		if dual then return tostring(option.value) .. " - " .. tostring(option.value2) end
+		return tostring(option.value)
+	end
+	local function shownText()
+		if dual then return sliderText(option, option.value) .. " – " .. sliderText(option, option.value2) end
+		return sliderText(option, option.value)
+	end
+	local function layoutTitle()
+		local right = 8 + pillW + 8 + (resetShown and (RESET + 4) or 0)
+		title.Position = UDim2.new(0, 10 + shift, 0, 5)
+		title.Size = UDim2.new(1, -(right + 10 + shift), 0, VALUE_H)
+		resetBtn.Position = UDim2.new(1, -(8 + pillW + 6), 0, 5 + (VALUE_H - RESET) / 2)
+	end
+	local function refreshText()
+		if focused then return end
+		local text = shownText()
+		inputvalue.Text = text
+		local w = textService:GetTextSize(text, 12, Enum.Font.GothamBold, Vector2.new(9e9, 9e9)).X + 20
+		pillW = math.clamp(math.floor(w + 0.5), dual and 80 or 52, math.floor((WIDTH - 16) * 0.6))
+		pill.Size = UDim2.new(0, pillW, 0, VALUE_H)
+		layoutTitle()
+	end
+	local function refreshReset()
+		local show = option.resettable ~= false and (option.value ~= option.default or (dual and option.value2 ~= option.default2))
+		show = show and true or false
+		if show ~= resetShown then
+			resetShown = show
+			resetM:Goal(show and 1 or 0)
+			layoutTitle()
+		end
+	end
+
+	--vạch chia + nhãn dưới thanh
+	local function buildMarks()
+		for _, n in ipairs(tickNodes) do n.node:Destroy() end
+		for _, n in ipairs(labelNodes) do n.node:Destroy() end
+		tickNodes, labelNodes = {}, {}
+		local anyLabel = false
+		for _, m in ipairs(option._marks or {}) do
+			local f = frac(m.value)
+			if not m.hidden then
+				local tickFrame = library:Create("Frame", {
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(f, 0, 0.5, 0),
+					Size = UDim2.new(0, 2, 0, TRACK_H + 4),
+					BackgroundColor3 = theme.SubText,
+					BackgroundTransparency = 0.55,
+					Parent = ticks
+				})
+				corner(tickFrame, 1)
+				tickNodes[#tickNodes + 1] = {node = tickFrame, value = m.value, f = f}
+			end
+			if m.label then
+				anyLabel = true
+				local w = textService:GetTextSize(m.label, 10, Enum.Font.GothamMedium, Vector2.new(9e9, 9e9)).X + 2
+				local lab = library:Create("TextLabel", {
+					AnchorPoint = Vector2.new(f, 0),
+					Position = UDim2.new(f, 0, 0, 0),
+					Size = UDim2.new(0, w, 0, 12),
+					BackgroundTransparency = 1,
+					Text = m.label,
+					TextSize = 10,
+					TextColor3 = theme.Muted,
+					Parent = labels
+				})
+				labelNodes[#labelNodes + 1] = {node = lab}
+			end
+		end
+		return anyLabel
+	end
+
+	local hitH = TOUCH and 34 or 26
+	layoutAll = function()
+		buttonsOn = option.buttons == true and not dual
+		if buttonsOn and not stepL then
+			stepL, stepR = makeStep("minus"), makeStep("plus")
+			for _, st in ipairs({stepL, stepR}) do
+				local b = st.button
+				b.InputBegan:Connect(function(input)
+					if input.UserInputType == moveInput then
+						st.hover = 1
+						paint()
+					elseif isPress(input) and not disabled then
+						holdStep(st.dir)
+					end
+				end)
+				b.InputEnded:Connect(function(input)
+					if input.UserInputType == moveInput then
+						st.hover = 0
+						paint()
+					end
+				end)
+			end
+		end
+		if stepL then
+			stepL.button.Visible, stepR.button.Visible = buttonsOn, buttonsOn
+			local cy = trackY + TRACK_H / 2
+			stepL.button.Position = UDim2.new(0, 8 + BTN / 2, 0, cy)
+			stepR.button.Position = UDim2.new(1, -(8 + BTN / 2), 0, cy)
+		end
+		insetL = buttonsOn and (BTN + 18) or (math.ceil(KNOB_BIG / 2) + 4)
+		insetR = insetL
+		local hasLabels = buildMarks()
+		rowH = SLIDER_H + (hasLabels and LABEL_H or 0)
+		main.Size = UDim2.new(1, 0, 0, rowH)
+		track.Position = UDim2.new(0, insetL, 0, trackY)
+		track.Size = UDim2.new(1, -(insetL + insetR), 0, TRACK_H)
+		labels.Position = UDim2.new(0, insetL, 0, trackY + TRACK_H + 5)
+		labels.Size = UDim2.new(1, -(insetL + insetR), 0, 12)
+		hit.Position = UDim2.new(0, insetL - 8, 0, trackY + TRACK_H / 2 - hitH / 2)
+		hit.Size = UDim2.new(1, -(insetL + insetR) + 16, 0, hitH)
+	end
+
+	paint = function()
+		local dis = disV
+		local a, b
+		if dual then
+			a, b = fracA, fracB
+		else
+			local z = (math.clamp(tonumber(option.fillFrom) or 0, option.min, option.max) - option.min) / getRange()
+			a, b = math.min(z, fracA), math.max(z, fracA)
+		end
+		fill.Position = UDim2.new(a, 0, 0, 0)
+		fill.Size = UDim2.new(math.max(0, b - a), 0, 1, 0)
+		fill.BackgroundTransparency = fade(0, dis)
+		track.BackgroundTransparency = fade(c01(0.88 - 0.05 * hoverV), dis)
+
+		local function place(t, f, active)
+			local on = active and slideV or 0
+			local sz = mix(KNOB, KNOB_BIG, c01(on + hoverV * 0.5))
+			t.knob.Size = UDim2.new(0, sz, 0, sz)
+			t.knob.Position = UDim2.new(f, 0, 0.5, 0)
+			t.knob.BackgroundTransparency = fade(0, dis)
+			t.ring.Color = theme.Background
+			t.ring.Transparency = fade(0, dis)
+			t.halo.Position = UDim2.new(f, 0, 0.5, 0)
+			t.halo.BackgroundColor3 = theme.Accent
+			t.halo.BackgroundTransparency = fade(c01(1 - on * 0.22 - hoverV * 0.06), dis)
+		end
+		place(thumbA, fracA, activeThumb == 1)
+		if thumbB then place(thumbB, fracB, activeThumb == 2) end
+
+		for _, t in ipairs(tickNodes) do
+			local lit = t.f >= a - 1e-6 and t.f <= b + 1e-6
+			t.node.BackgroundColor3 = lit and theme.OnAccent or theme.SubText
+			t.node.BackgroundTransparency = fade(lit and 0.35 or 0.55, dis)
+		end
+
+		local focusAmt = c01(math.max(slideV, focusV))
+		pill.BackgroundTransparency = fade(c01(mix(theme.FillAlpha, theme.FillHover, hoverV)), dis)
+		pillStroke.Color = theme.Fill:Lerp(theme.Accent, focusAmt)
+		pillStroke.Transparency = fade(c01(mix(mix(theme.LineAlpha, theme.LineHover, hoverV), 0, focusAmt)), dis)
+		inputvalue.TextColor3 = theme.Text
+		inputvalue.TextTransparency = 0.55 * dis
+
+		local active = c01(math.max(hoverV, slideV))
+		title.TextColor3 = theme.Dim:Lerp(theme.Text, active)
+		title.TextTransparency = 0.55 * dis
+		paintIcon(icon, theme.SubText:Lerp(theme.Text, active))
+		setIconTransparency(icon, 0.55 * dis)
+		main.BackgroundTransparency = c01(mix(1, 0.965, hoverV * (1 - dis)))
+
+		resetBtn.Visible = resetV > 0.02
+		resetGlyph.paint(theme.SubText:Lerp(theme.Text, active))
+		resetGlyph.fade(c01(1 - resetV + 0.55 * dis))
+
+		if stepL then
+			for _, st in ipairs({stepL, stepR}) do
+				local limit = (st.dir < 0 and option.value <= option.min) or (st.dir > 0 and option.value >= option.max)
+				st.button.BackgroundTransparency = fade(c01(mix(theme.FillAlpha, theme.FillHover, st.hover)), dis)
+				st.stroke.Color = theme.Fill
+				st.stroke.Transparency = fade(c01(mix(theme.LineAlpha, theme.LineHover, st.hover)), dis)
+				st.glyph.paint(theme.Dim:Lerp(theme.Text, st.hover))
+				st.glyph.fade(limit and 0.65 or 0.55 * dis)
+			end
+		end
+
+		if sliding then updateBubble() end
+	end
+
+	local valueA = motor(frac(option.value), function(v) fracA = v; paint() end, 32, 1)
+	local valueB = dual and motor(frac(option.value2), function(v) fracB = v; paint() end, 32, 1) or nil
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
 	local slideM = motor(0, function(v) slideV = v; paint() end, 26, 0.85)
+	local disM = motor(disabled and 1 or 0, function(v) disV = v; paint() end, 20, 1)
+	local focusM = motor(0, function(v) focusV = v; paint() end, 22, 1)
+	resetM = motor(0, function(v) resetV = v; paint() end, 22, 1)
 
-	local function setFromInput(input)
-		local x = (input.Position.X - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1)
-		option:SetValue(option.min + math.clamp(x, 0, 1) * getRange())
+	updateBubble = function()
+		if option.bubble == false then return end
+		local useB = dual and activeThumb == 2
+		local f = useB and fracB or fracA
+		local text = sliderText(option, useB and option.value2 or option.value)
+		local lift = (KNOB_BIG / 2 + (TOUCH and 22 or 8)) * library.uiScale
+		placeBubble(text, track.AbsolutePosition.X + track.AbsoluteSize.X * f, track.AbsolutePosition.Y - lift)
+	end
+
+	--kéo
+	local function pointerFrac(input)
+		return (input.Position.X - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1)
+	end
+
+	local function dragTo(f)
+		local v = option.min + c01(f) * getRange()
+		if dual then
+			if activeThumb == 1 then
+				sliderCommit(option, v, nil, false, false, 1)
+			else
+				sliderCommit(option, nil, v, false, false, 2)
+			end
+		else
+			sliderCommit(option, v, nil, false, false)
+		end
+	end
+
+	local function onMove(input)
+		local w = math.max(track.AbsoluteSize.X, 1)
+		local px = input.Position.X
+		if inputService:IsKeyDown(Enum.KeyCode.LeftShift) or inputService:IsKeyDown(Enum.KeyCode.RightShift) then
+			--giữ Shift: kéo chậm gấp 10 lần để chỉnh tinh
+			if not precise then
+				precise = true
+				anchorX = px
+				anchorF = frac((dual and activeThumb == 2) and option.value2 or option.value)
+			end
+			dragTo(anchorF + (px - anchorX) / w * 0.1)
+		else
+			precise = false
+			dragTo((px - track.AbsolutePosition.X) / w)
+		end
+	end
+
+	endSlide = function()
+		if not sliding then return end
+		sliding = false
+		option._dragging = false
+		lockScroll(parent, false)
+		slideM:Goal(0)
+		hideBubble()
+		if option._pending then
+			option._pending = false
+			sliderEmit(option)
+		end
+		if option.dual then
+			fireEvent(option, "release", option.value, option.value2)
+		else
+			fireEvent(option, "release", option.value)
+		end
+	end
+
+	local function beginSlide(input)
+		if sliding or disabled then return end
+		if sliderDrag.active then sliderDrag.active.stop() end
+		sliding = true
+		option._dragging = true
+		precise = false
+		if dual then
+			local f = pointerFrac(input)
+			local fa, fb = frac(option.value), frac(option.value2)
+			if fa == fb then
+				activeThumb = f < fa and 1 or 2
+			else
+				activeThumb = math.abs(f - fa) <= math.abs(f - fb) and 1 or 2
+			end
+		else
+			activeThumb = 1
+		end
+		lockScroll(parent, true)
+		slideM:Goal(1)
+		sliderDrag.active = {input = input, move = onMove, stop = endSlide}
+		ensureSliderHooks()
+		onMove(input)
+		updateBubble()
 	end
 
 	hit.InputBegan:Connect(function(input)
-		if isPress(input) then
-			sliding = true
-			activeInput = input
-			lockScroll(parent, true)
-			slideM:Goal(1)
-			setFromInput(input)
-		elseif input.UserInputType == moveInput then
-			hoverM:Goal(1)
+		if disabled then return end
+		if input.UserInputType == Enum.UserInputType.MouseButton2 then
+			if option.resettable ~= false then option:Reset() end
+		elseif isPress(input) then
+			beginSlide(input)
 		end
 	end)
 
-	hit.InputEnded:Connect(function(input)
-		if input.UserInputType == moveInput then
-			hoverM:Goal(0)
-		end
+	interact(main, function(h)
+		if disabled then h = false end
+		hoverM:Goal(h and 1 or 0)
 	end)
 
-	bind(inputService.InputChanged, function(input)
-		if not sliding then return end
-		if input.UserInputType == moveInput or (input.UserInputType == touchInput and input == activeInput) then
-			setFromInput(input)
-		end
+	--nút - / + : giữ để lặp lại, giữ Shift để nhảy 10 bước
+	local function stepBy(dir)
+		if disabled or option.destroyed then return end
+		local mult = (inputService:IsKeyDown(Enum.KeyCode.LeftShift) or inputService:IsKeyDown(Enum.KeyCode.RightShift)) and 10 or 1
+		sliderCommit(option, option.value + dir * option.step * mult, nil, false, false)
+	end
+	holdStep = function(dir)
+		holdToken = holdToken + 1
+		local token = holdToken
+		sliderDrag.hold = function() holdToken = holdToken + 1 end
+		ensureSliderHooks()
+		stepBy(dir)
+		task.delay(0.4, function()
+			while token == holdToken and not option.destroyed and not disabled do
+				stepBy(dir)
+				task.wait(0.05)
+			end
+		end)
+	end
+
+	--nút đặt lại
+	resetBtn.Activated:Connect(function()
+		if not disabled then option:Reset() end
 	end)
 
-	bind(inputService.InputEnded, function(input)
-		if sliding and isPress(input) then
-			sliding = false
-			activeInput = nil
-			lockScroll(parent, false)
-			slideM:Goal(0)
-		end
-	end)
+	--ô nhập số
+	local editable = option.editable ~= false
+	local function applyEditable()
+		editable = option.editable ~= false
+		inputvalue.TextEditable = editable and not disabled
+		pcall(function() inputvalue.Interactable = editable and not disabled end)
+	end
+	applyEditable()
 
 	inputvalue.Focused:Connect(function()
-		tween(valueStroke, 0.15, {Color = theme.Accent, Transparency = 0})
+		focused = true
+		focusM:Goal(1)
+		inputvalue.Text = editText()
+		pcall(function()
+			inputvalue.SelectionStart = 1
+			inputvalue.CursorPosition = #inputvalue.Text + 1
+		end)
 	end)
-
 	inputvalue.FocusLost:Connect(function()
-		tween(valueStroke, 0.15, {Color = theme.Fill, Transparency = theme.LineAlpha})
-		option:SetValue(tonumber(inputvalue.Text) or option.value)
+		local typed = inputvalue.Text
+		focused = false
+		focusM:Goal(0)
+		if typed ~= editText() and not option.destroyed then
+			local nums = parseNumbers(typed, option.thousands)
+			if #nums >= 1 then
+				if dual then
+					option:SetValue(nums[1], nums[2] or option.value2)
+				else
+					option:SetValue(nums[1])
+				end
+			end
+		end
+		refreshText()
 	end)
 	attachTooltip(main, option)
 
-	function option:SetValue(value)
-		value = roundTo(value, self.float)
-		value = math.clamp(value, self.min, self.max)
-		library.flags[self.flag] = value
-		self.value = value
-		inputvalue.Text = tostring(value)
-		valueM:Goal(frac(value))
-		self.callback(value)
-	end
+	option._ui = {
+		update = function()
+			valueA:Goal(frac(option.value))
+			if valueB then valueB:Goal(frac(option.value2)) end
+			refreshText()
+			refreshReset()
+			paint()
+		end,
+		layout = function()
+			layoutAll()
+			valueA:Snap(frac(option.value))
+			if valueB then valueB:Snap(frac(option.value2)) end
+			refreshText()
+			refreshReset()
+			paint()
+		end,
+		text = function() title.Text = option.text end,
+		icon = function()
+			if icon then icon.holder:Destroy() end
+			icon, shift = rowIcon(option, main, 10, 0, 5 + VALUE_H / 2)
+			layoutTitle()
+			paint()
+		end,
+		editable = applyEditable,
+		disabled = function(state)
+			disabled = state
+			disM:Goal(state and 1 or 0)
+			if state then
+				hoverM:Goal(0)
+				endSlide()
+			end
+			applyEditable()
+		end,
+		visible = function()
+			main.Visible = option.visible
+			if not option.visible then
+				hideTip()
+				endSlide()
+			end
+		end,
+		destroy = function()
+			endSlide()
+			holdToken = holdToken + 1
+			hideTip()
+			main:Destroy()
+		end,
+	}
 
+	layoutAll()
+	valueA:Snap(frac(option.value))
+	if valueB then valueB:Snap(frac(option.value2)) end
+	refreshText()
+	refreshReset()
+	paint()
+end
+
+--============================== LIST: DỮ LIỆU + API ==============================
+--AddList({
+--  text, icon, values = {"A", "B", {name = "C", value = 3, icon = "lucide:zap", description = "mô tả", disabled = false, color = Color3}},
+--  value (mục chọn sẵn; mặc định mục đầu tiên), flag, callback(value, key) | multi: callback(danhSách, mụcVừaĐổi, đangChọn), tooltip,
+--  multi = true (chọn nhiều; value = {"A", "B"}), search = true | false (mặc định tự hiện khi > 7 mục), sort = true,
+--  nullable = true (bấm lại mục đang chọn để bỏ chọn), closeOnSelect, maxVisible (số dòng tối đa, mặc định 5),
+--  placeholder, searchPlaceholder, emptyText, selectAllText, clearText, actions = false (ẩn nút Chọn tất cả / Bỏ chọn),
+--  disabled, visible
+--})
+--Mục dạng bảng: callback nhận value gốc nếu có field value, không thì nhận tên mục.
+local function listMakeEntry(v)
+	if type(v) == "table" then
+		local raw = v.value
+		if raw == nil then raw = v.Value end
+		local name = v.text or v.Text or v.name or v.Name or v.label or v.Label or v.title or v.Title
+		if name == nil then name = raw end
+		if name == nil then return nil end
+		local e = {name = tostring(name), raw = raw}
+		e.key = tostring(v.key or v.Key or e.name) --tên mục là khoá; trùng tên thì đặt thêm field key
+		e.icon = v.icon or v.Icon
+		local desc = v.description or v.Description or v.desc or v.Desc or v.subtitle
+		if desc ~= nil and tostring(desc) ~= "" then e.desc = tostring(desc) end
+		e.disabled = v.disabled == true or v.Disabled == true
+		local c = v.color or v.Color
+		e.color = typeof(c) == "Color3" and c or nil
+		return e
+	end
+	if v == nil then return nil end
+	local s = tostring(v)
+	return {key = s, name = s}
+end
+
+local function listAddEntry(option, v)
+	local e = listMakeEntry(v)
+	if not e or option.byKey[e.key] then return nil end
+	option.entries[#option.entries + 1] = e
+	option.byKey[e.key] = e
+	return e
+end
+
+local function listReorder(option)
+	local order = {}
+	for i, e in ipairs(option.entries) do order[i] = e end
+	if option.sort then
+		table.sort(order, function(a, b)
+			local la, lb = string.lower(a.name), string.lower(b.name)
+			if la == lb then return a.key < b.key end
+			return la < lb
+		end)
+	end
+	for i, e in ipairs(order) do e.order = i end
+end
+
+local function listFind(option, v)
+	if v == nil then return nil end
+	local e = option.byKey[tostring(v)]
+	if e then return e end
+	local s = tostring(v)
+	for _, x in ipairs(option.entries) do
+		if x.name == s or (x.raw ~= nil and x.raw == v) then return x end
+	end
+	return nil
+end
+
+local function listPublic(e)
+	if e.raw ~= nil then return e.raw end
+	return e.key
+end
+
+local function listSelectedKeys(option)
+	local out = {}
+	for _, e in ipairs(option.entries) do
+		if option.selected[e.key] then out[#out + 1] = e.key end
+	end
+	return out
+end
+
+--cập nhật option.value + flag theo option.selected
+local function listSync(option)
+	local keys = listSelectedKeys(option)
+	if option.multi then
+		option.value = keys
+		local copy = {}
+		for i, k in ipairs(keys) do copy[i] = k end
+		library.flags[option.flag] = copy
+	else
+		option.value = keys[1] or ""
+		library.flags[option.flag] = option.value
+	end
+end
+
+local function listEmit(option, key, state)
+	if option.multi then
+		local vals = {}
+		for _, e in ipairs(option.entries) do
+			if option.selected[e.key] then vals[#vals + 1] = listPublic(e) end
+		end
+		local ce = key and option.byKey[key]
+		local changed = ce and listPublic(ce) or key
+		safeCall("callback", option.callback, vals, changed, state)
+		fireListeners(option, vals, changed, state)
+	else
+		local e = option.byKey[option.value]
+		local v = e and listPublic(e) or option.value
+		safeCall("callback", option.callback, v, option.value)
+		fireListeners(option, v, option.value)
+	end
+end
+
+--force: luôn gọi callback kể cả khi không đổi (chọn lại cùng mục ở chế độ một lựa chọn)
+local function listCommit(option, sel, silent, key, state, force)
+	local before = option.selected
+	local changed = false
+	for k in pairs(sel) do
+		if not before[k] then changed = true break end
+	end
+	if not changed then
+		for k in pairs(before) do
+			if not sel[k] then changed = true break end
+		end
+	end
+	option.selected = sel
+	listSync(option)
+	local ui = option._ui
+	if ui then ui.selection() end
+	if not silent and (changed or force) then
+		listEmit(option, key, state)
+	end
+	return changed
+end
+
+local function listInit(option)
+	option.multi = option.multi == true or option.multiple == true or option.Multi == true
+	option.entries, option.byKey, option.selected = {}, {}, {}
+	option.items = {}
+	local raw = typeof(option.values) == "table" and option.values or {}
+	option.values = raw
+	if #raw > 0 then
+		for _, v in ipairs(raw) do listAddEntry(option, v) end
+	else
+		for _, v in next, raw do listAddEntry(option, v) end
+	end
+	listReorder(option)
+
+	local initial = option.value
+	if option.multi then
+		local arr = type(initial) == "table" and initial or ((initial ~= nil and initial ~= "") and {initial} or {})
+		if #arr == 0 and next(arr) ~= nil then
+			local picked = {}
+			for k, val in pairs(arr) do
+				if val == true then picked[#picked + 1] = k end
+			end
+			arr = picked
+		end
+		for _, x in ipairs(arr) do
+			local e = listFind(option, x)
+			if not e then
+				e = listAddEntry(option, x)
+				listReorder(option)
+			end
+			if e then option.selected[e.key] = true end
+		end
+	else
+		if initial == nil then
+			initial = option.entries[1] and option.entries[1].key or "" --mặc định: mục đầu tiên
+		end
+		initial = tostring(initial)
+		if initial ~= "" then
+			local e = listFind(option, initial)
+			if not e then
+				e = listAddEntry(option, initial)
+				listReorder(option)
+			end
+			if e then option.selected[e.key] = true end
+		end
+	end
+	listSync(option)
+end
+
+local function listApi(option)
+	function option:AddValue(v)
+		if self.destroyed then return end
+		local e = listAddEntry(self, v)
+		if not e then return end
+		listReorder(self)
+		if self._ui then self._ui.add(e) end
+	end
+	function option:AddValues(list)
+		if self.destroyed or type(list) ~= "table" then return end
+		local added = {}
+		if #list > 0 then
+			for _, v in ipairs(list) do
+				local e = listAddEntry(self, v)
+				if e then added[#added + 1] = e end
+			end
+		else
+			for _, v in next, list do
+				local e = listAddEntry(self, v)
+				if e then added[#added + 1] = e end
+			end
+		end
+		if #added == 0 then return end
+		listReorder(self)
+		if self._ui then
+			if #added == 1 then self._ui.add(added[1]) else self._ui.rebuild() end
+		end
+	end
+	function option:RemoveValue(v, silent)
+		if self.destroyed then return end
+		local e = listFind(self, v)
+		if not e then return end
+		for i, x in ipairs(self.entries) do
+			if x == e then
+				table.remove(self.entries, i)
+				break
+			end
+		end
+		self.byKey[e.key] = nil
+		listReorder(self)
+		if self._ui then self._ui.remove(e) end
+		if self.selected[e.key] then
+			local sel = {}
+			for k in pairs(self.selected) do
+				if k ~= e.key then sel[k] = true end
+			end
+			listCommit(self, sel, silent, e.key, false, true)
+		end
+	end
+	--thay toàn bộ danh sách; mục đang chọn còn trong danh sách mới thì giữ, không thì bỏ chọn (không gọi callback)
+	function option:SetValues(list)
+		if self.destroyed then return end
+		self.entries, self.byKey = {}, {}
+		if type(list) == "table" then
+			if #list > 0 then
+				for _, v in ipairs(list) do listAddEntry(self, v) end
+			else
+				for _, v in next, list do listAddEntry(self, v) end
+			end
+		end
+		local sel = {}
+		for k in pairs(self.selected) do
+			if self.byKey[k] then sel[k] = true end
+		end
+		self.selected = sel
+		listReorder(self)
+		listSync(self)
+		if self._ui then
+			self._ui.rebuild()
+			self._ui.selection()
+		end
+	end
+	option.Refresh = option.SetValues
+	function option:Clear(silent)
+		if self.destroyed then return end
+		local had = next(self.selected) ~= nil
+		self.entries, self.byKey, self.selected = {}, {}, {}
+		listSync(self)
+		if self._ui then
+			self._ui.rebuild()
+			self._ui.selection()
+		end
+		if had and not silent then listEmit(self, nil, false) end
+	end
+	function option:SetValue(v, silent)
+		if self.destroyed then return end
+		local sel = {}
+		local key
+		if self.multi then
+			local arr = type(v) == "table" and v or ((v ~= nil and v ~= "") and {v} or {})
+			if #arr == 0 and next(arr) ~= nil then
+				local picked = {}
+				for k, val in pairs(arr) do
+					if val == true then picked[#picked + 1] = k end
+				end
+				arr = picked
+			end
+			for _, x in ipairs(arr) do
+				local e = listFind(self, x)
+				if not e then
+					self:AddValue(x)
+					e = listFind(self, x)
+				end
+				if e then sel[e.key] = true end
+			end
+			listCommit(self, sel, silent, nil, nil, false)
+		else
+			if v ~= nil and v ~= "" then
+				local e = listFind(self, v)
+				if not e then
+					self:AddValue(v)
+					e = listFind(self, v)
+				end
+				if e then
+					sel[e.key] = true
+					key = e.key
+				end
+			end
+			listCommit(self, sel, silent, key, key ~= nil, true)
+		end
+	end
+	function option:GetValue()
+		if self.multi then
+			local out = {}
+			for _, e in ipairs(self.entries) do
+				if self.selected[e.key] then out[#out + 1] = listPublic(e) end
+			end
+			return out
+		end
+		local e = self.byKey[self.value]
+		return e and listPublic(e) or self.value
+	end
+	function option:GetSelected() return listSelectedKeys(self) end
+	function option:GetItems()
+		local out = {}
+		for _, e in ipairs(self.entries) do out[#out + 1] = e.key end
+		return out
+	end
+	function option:HasValue(v) return listFind(self, v) ~= nil end
+	function option:IsSelected(v)
+		local e = listFind(self, v)
+		return e ~= nil and self.selected[e.key] == true
+	end
+	function option:Select(v, silent)
+		if self.destroyed then return end
+		if not self.multi then return self:SetValue(v, silent) end
+		local e = listFind(self, v)
+		if not e then
+			self:AddValue(v)
+			e = listFind(self, v)
+		end
+		if not e or self.selected[e.key] then return end
+		local sel = {}
+		for k in pairs(self.selected) do sel[k] = true end
+		sel[e.key] = true
+		listCommit(self, sel, silent, e.key, true, false)
+	end
+	function option:Deselect(v, silent)
+		if self.destroyed then return end
+		local e = listFind(self, v)
+		if not e or not self.selected[e.key] then return end
+		local sel = {}
+		for k in pairs(self.selected) do
+			if k ~= e.key then sel[k] = true end
+		end
+		listCommit(self, sel, silent, e.key, false, true)
+	end
+	function option:Toggle(v, silent)
+		if self:IsSelected(v) then self:Deselect(v, silent) else self:Select(v, silent) end
+	end
+	function option:SelectAll(silent)
+		if self.destroyed or not self.multi then return end
+		local sel = {}
+		for _, e in ipairs(self.entries) do
+			if not e.disabled or self.selected[e.key] then sel[e.key] = true end
+		end
+		listCommit(self, sel, silent, nil, true, false)
+	end
+	function option:ClearSelection(silent)
+		if self.destroyed then return end
+		listCommit(self, {}, silent, nil, false, not self.multi)
+	end
+	function option:SetItemDisabled(v, state)
+		local e = listFind(self, v)
+		if not e then return end
+		e.disabled = state and true or false
+		if self._ui then self._ui.itemState(e) end
+	end
+	function option:SetPlaceholder(text)
+		self.placeholder = text
+		if self._ui then self._ui.field() end
+	end
+	function option:SetSearch(state)
+		self.search = state
+		if self._ui then self._ui.resize() end
+	end
+	function option:SetText(text)
+		self.text = tostring(text)
+		if self._ui then self._ui.text() end
+	end
+	function option:GetText() return self.text end
+	function option:SetIcon(icon)
+		self.icon = icon
+		if self._ui then self._ui.icon() end
+	end
+	function option:SetTooltip(text) self.tooltip = text end
+	function option:SetCallback(fn)
+		if typeof(fn) == "function" then self.callback = fn end
+	end
+	function option:SetDisabled(state)
+		if self.destroyed then return end
+		self.disabled = state and true or false
+		if self._ui then self._ui.disabled(self.disabled) end
+	end
+	function option:IsDisabled() return self.disabled == true end
+	function option:SetVisible(state)
+		if self.destroyed then return end
+		self.visible = state ~= false
+		if self._ui then self._ui.visible() end
+	end
+	function option:Open() end
+	function option:Close() end
+	function option:Destroy()
+		if self.destroyed then return end
+		self.destroyed = true
+		library.flags[self.flag] = nil
+		if self._ui then self._ui.destroy() end
+	end
+	function option:OnChanged(fn) return addListener(self, fn) end
 	setmetatable(option, {__newindex = function(t, i, v)
 		if i == "Text" then
-			title.Text = tostring(v)
+			option:SetText(v)
 		else
 			rawset(t, i, v)
 		end
 	end})
 end
 
+--============================== LIST: GIAO DIỆN ==============================
 local function createList(option, parent, holder)
-	local valueCount = 0
-	local MAX_ITEMS, SEARCH_MIN = 5, 7
-	local hoverV, openV = 0, 0
-	option.items = {}
+	local MAX_ITEMS, SEARCH_MIN = math.max(3, tonumber(option.maxVisible) or 5), 7
+	local multi = option.multi == true
+	local disabled = option.disabled == true or option.Disabled == true
+	option.disabled = disabled
+	option.visible = option.visible ~= false and option.Visible ~= false
+	local hoverV, openV, disV = 0, 0, 0
+	local built, hasValue = false, false
+	local clearShown, badgeShown, badgeW = false, false, 18
+	local paint, resizePopup, ensureBuilt
 
 	local main = library:Create("TextButton", {
+		Name = "List",
 		LayoutOrder = option.position,
 		Size = UDim2.new(1, 0, 0, FIELD_H),
 		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = theme.FillAlpha,
+		Visible = option.visible,
 		Parent = parent.content
 	})
 	corner(main, 8)
+	option.Instance = main
 	local line = stroke(main, theme.Fill, 1, theme.LineAlpha)
 
 	local icon, shift = rowIcon(option, main, 12, 0.5, 0)
 	local caption = library:Create("TextLabel", {
 		Position = UDim2.new(0, 12 + shift, 0, 8),
-		Size = UDim2.new(1, -44 - shift, 0, 13),
+		Size = UDim2.new(1, -(46 + shift), 0, 13),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 11,
@@ -2457,13 +3852,11 @@ local function createList(option, parent, holder)
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		Parent = main
 	})
-	onTheme(function() caption.TextColor3 = theme.SubText end)
-
 	local listvalue = library:Create("TextLabel", {
 		Position = UDim2.new(0, 12 + shift, 0, 23),
-		Size = UDim2.new(1, -44 - shift, 0, 18),
+		Size = UDim2.new(1, -(46 + shift), 0, 18),
 		BackgroundTransparency = 1,
-		Text = option.value,
+		Text = "",
 		TextSize = 13,
 		Font = Enum.Font.GothamSemibold,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -2480,20 +3873,115 @@ local function createList(option, parent, holder)
 	})
 	local chevron = createChevron(chevronBox, 12, theme.SubText)
 
-	local function paint()
-		main.BackgroundTransparency = c01(mix(theme.FillAlpha, theme.FillHover, hoverV))
+	--nút xoá lựa chọn (chọn nhiều, hoặc nullable)
+	local clearBtn = library:Create("TextButton", {
+		Name = "Clear",
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -34, 0.5, 0),
+		Size = UDim2.new(0, 18, 0, 18),
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = 1,
+		Visible = false,
+		Parent = main
+	})
+	corner(clearBtn, 9)
+	local clearGlyph = glyph(clearBtn, {"lucide:x"}, "x", 10, theme.SubText)
+	local clearHover = false
+
+	--huy hiệu số mục đã chọn (chọn nhiều)
+	local badge = library:Create("Frame", {
+		Name = "Badge",
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -34, 0.5, 0),
+		Size = UDim2.new(0, 18, 0, 16),
+		BackgroundColor3 = theme.Accent,
+		Visible = false,
+		Parent = main
+	})
+	corner(badge, 8)
+	local badgeText = library:Create("TextLabel", {
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		TextSize = 11,
+		Font = Enum.Font.GothamBold,
+		TextColor3 = theme.OnAccent,
+		Parent = badge
+	})
+
+	local function selectedNames()
+		local names = {}
+		for _, e in ipairs(option.entries) do
+			if option.selected[e.key] then names[#names + 1] = e.name end
+		end
+		return names
+	end
+
+	local function layoutRight()
+		local right = 34
+		if clearShown then
+			clearBtn.Position = UDim2.new(1, -right, 0.5, 0)
+			right = right + 22
+		end
+		if badgeShown then
+			badge.Position = UDim2.new(1, -right, 0.5, 0)
+			badge.Size = UDim2.new(0, badgeW, 0, 16)
+			right = right + badgeW + 6
+		end
+		listvalue.Size = UDim2.new(1, -(12 + shift + right), 0, 18)
+	end
+
+	local function refreshField()
+		local names = selectedNames()
+		local count = #names
+		local text
+		if count == 0 then
+			text = nil
+		elseif multi then
+			text = count <= 2 and table.concat(names, ", ") or (names[1] .. ", " .. names[2] .. ", …")
+		else
+			text = names[1]
+		end
+		hasValue = text ~= nil
+		listvalue.Text = text or tostring(option.placeholder or "Chọn...")
+		clearShown = (multi or option.nullable == true) and count > 0 and not disabled
+		badgeShown = multi and count > 0
+		clearBtn.Visible = clearShown
+		badge.Visible = badgeShown
+		if badgeShown then
+			badgeText.Text = tostring(count)
+			badgeW = math.max(18, textService:GetTextSize(tostring(count), 11, Enum.Font.GothamBold, Vector2.new(9e9, 9e9)).X + 10)
+		end
+		layoutRight()
+		paint()
+	end
+
+	paint = function()
+		local dis = disV
+		main.BackgroundTransparency = fade(c01(mix(theme.FillAlpha, theme.FillHover, hoverV)), dis)
 		line.Color = theme.Fill:Lerp(theme.Accent, c01(openV))
-		line.Transparency = c01(mix(mix(theme.LineAlpha, theme.LineHover, hoverV), 0, c01(openV)))
+		line.Transparency = fade(c01(mix(mix(theme.LineAlpha, theme.LineHover, hoverV), 0, c01(openV))), dis)
 		chevron.holder.Rotation = 180 * openV
 		paintChevron(chevron, theme.SubText:Lerp(theme.Text, c01(openV)))
 		paintIcon(icon, theme.SubText:Lerp(theme.Text, c01(math.max(hoverV, openV))))
+		setIconTransparency(icon, 0.55 * dis)
+		caption.TextColor3 = theme.SubText
+		caption.TextTransparency = 0.55 * dis
+		listvalue.TextColor3 = hasValue and theme.Text or theme.Muted
+		listvalue.TextTransparency = 0.55 * dis
+		badge.BackgroundColor3 = theme.Accent
+		badge.BackgroundTransparency = 0.55 * dis
+		badgeText.TextColor3 = theme.OnAccent
+		clearBtn.BackgroundTransparency = clearHover and 0.88 or 1
+		clearGlyph.paint(clearHover and theme.Text or theme.SubText)
 	end
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
 	local openM = motor(0, function(v) openV = v; paint() end, 20, 0.9)
+	local disM = motor(disabled and 1 or 0, function(v) disV = v; paint() end, 20, 1)
 
+	--popup
 	local wrapper, body, scale = createPopup(WIDTH - 16, 100)
 
-	--ô tìm kiếm (chỉ hiện khi list dài)
+	--ô tìm kiếm
 	local searchHolder = library:Create("Frame", {
 		Position = UDim2.new(0, 6, 0, 6),
 		Size = UDim2.new(1, -12, 0, 26),
@@ -2503,7 +3991,7 @@ local function createList(option, parent, holder)
 		Parent = body
 	})
 	corner(searchHolder, 6)
-	stroke(searchHolder, theme.Fill, 1, theme.LineAlpha)
+	local searchStroke = stroke(searchHolder, theme.Fill, 1, theme.LineAlpha)
 	local searchIcon = createIcon(searchHolder, {"lucide:search"}, 14, theme.SubText)
 	local searchX = 9
 	if searchIcon then
@@ -2513,15 +4001,34 @@ local function createList(option, parent, holder)
 	end
 	local searchBox = library:Create("TextBox", {
 		Position = UDim2.new(0, searchX, 0, 0),
-		Size = UDim2.new(1, -(searchX + 9), 1, 0),
+		Size = UDim2.new(1, -(searchX + 28), 1, 0),
 		BackgroundTransparency = 1,
-		PlaceholderText = "Tìm kiếm...",
+		PlaceholderText = tostring(option.searchPlaceholder or "Tìm kiếm..."),
 		PlaceholderColor3 = theme.Muted,
 		TextSize = 12,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		ClearTextOnFocus = false,
 		Parent = searchHolder
 	})
+	local searchClear = library:Create("TextButton", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -5, 0.5, 0),
+		Size = UDim2.new(0, 18, 0, 18),
+		BackgroundTransparency = 1,
+		Visible = false,
+		Parent = searchHolder
+	})
+	local searchClearGlyph = glyph(searchClear, {"lucide:x"}, "x", 10, theme.SubText)
+	searchClear.Activated:Connect(function()
+		searchBox.Text = ""
+	end)
+	onTheme(function() searchClearGlyph.paint(theme.SubText) end)
+	searchBox.Focused:Connect(function()
+		tween(searchStroke, 0.15, {Color = theme.Accent, Transparency = 0})
+	end)
+	searchBox.FocusLost:Connect(function()
+		tween(searchStroke, 0.15, {Color = theme.Fill, Transparency = theme.LineAlpha})
+	end)
 
 	local content = library:Create("ScrollingFrame", {
 		Size = UDim2.new(1, 0, 1, 0),
@@ -2536,188 +4043,489 @@ local function createList(option, parent, holder)
 	})
 	padding(content, 4, 4, 4, 4)
 	onTheme(function() content.ScrollBarImageColor3 = theme.Accent end)
-
 	local layout = library:Create("UIListLayout", {
 		Padding = UDim.new(0, 2),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		Parent = content
 	})
 
-	local function searchH()
-		return valueCount > SEARCH_MIN and 38 or 0
-	end
+	local emptyLabel = library:Create("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 44),
+		BackgroundTransparency = 1,
+		Text = tostring(option.emptyText or "Không có kết quả"),
+		TextSize = 12,
+		TextColor3 = theme.Muted,
+		Visible = false,
+		Parent = body
+	})
+	onTheme(function()
+		emptyLabel.TextColor3 = theme.Muted
+		searchBox.PlaceholderColor3 = theme.Muted
+	end)
 
-	local function visibleCount()
-		local n = 0
-		for _, item in next, option.items do
-			if item.button.Visible ~= false then
-				n = n + 1
+	--chân popup: Chọn tất cả / Bỏ chọn (chọn nhiều)
+	local footer = library:Create("Frame", {
+		Size = UDim2.new(1, 0, 0, 36),
+		BackgroundTransparency = 1,
+		Visible = false,
+		Parent = body
+	})
+	library:Create("Frame", {
+		Position = UDim2.new(0, 8, 0, 0),
+		Size = UDim2.new(1, -16, 0, 1),
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = 0.92,
+		Parent = footer
+	})
+	local function footerButton(text, position, onClick)
+		local b = library:Create("TextButton", {
+			Position = position,
+			Size = UDim2.new(0.5, -9, 1, -12),
+			BackgroundColor3 = theme.Fill,
+			BackgroundTransparency = theme.FillAlpha,
+			Text = text,
+			TextSize = 11,
+			Font = Enum.Font.GothamSemibold,
+			TextColor3 = theme.Dim,
+			Parent = footer
+		})
+		corner(b, 6)
+		b.InputBegan:Connect(function(input)
+			if input.UserInputType == moveInput then
+				tween(b, 0.12, {BackgroundTransparency = theme.FillHover, TextColor3 = theme.Text})
 			end
-		end
-		return n
+		end)
+		b.InputEnded:Connect(function(input)
+			if input.UserInputType == moveInput then
+				tween(b, 0.12, {BackgroundTransparency = theme.FillAlpha, TextColor3 = theme.Dim})
+			end
+		end)
+		b.Activated:Connect(onClick)
+		return b
+	end
+	footerButton(tostring(option.selectAllText or "Chọn tất cả"), UDim2.new(0, 6, 0, 7), function()
+		if not disabled then option:SelectAll() end
+	end)
+	footerButton(tostring(option.clearText or "Bỏ chọn"), UDim2.new(0.5, 3, 0, 7), function()
+		if not disabled then option:ClearSelection() end
+	end)
+
+	--kích thước popup
+	local function searchVisible()
+		if option.search == true then return true end
+		if option.search == false then return false end
+		return #option.entries > SEARCH_MIN
 	end
 
-	local function contentHeight()
-		local n = visibleCount()
-		--màn hình thấp (điện thoại nằm ngang): giảm số dòng hiện cùng lúc cho popup khỏi tràn
+	local function visibleItems()
+		local out = {}
+		for _, e in ipairs(option.entries) do
+			local item = option.items[e.key]
+			if item and item.button.Visible then out[#out + 1] = item end
+		end
+		return out
+	end
+
+	resizePopup = function()
+		local sh = searchVisible() and 38 or 0
+		local fh = (multi and option.actions ~= false and #option.entries > 1) and 36 or 0
 		local cap = math.max(3, math.min(MAX_ITEMS, math.floor((screenSize().Y * 0.5) / (ITEM_H + 2))))
-		local h = n == 0 and 36 or (math.min(n, cap) * (ITEM_H + 2) + 6)
-		return h + searchH()
-	end
-
-	local function resizePopup()
-		local sh = searchH()
-		searchHolder.Visible = sh > 0
-		content.Position = UDim2.new(0, 0, 0, sh)
-		content.Size = UDim2.new(1, 0, 1, -sh)
-		wrapper.Size = UDim2.new(0, wrapper.Size.X.Offset, 0, contentHeight())
-		content.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 8)
-	end
-	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(resizePopup)
-
-	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
-		local q = string.lower(searchBox.Text)
-		for name, item in next, option.items do
-			item.button.Visible = q == "" or string.find(string.lower(name), q, 1, true) ~= nil
-		end
-		resizePopup()
-	end)
-
-	setupPopup(option, main, wrapper, scale, function()
-		if searchBox.Text ~= "" then
-			searchBox.Text = ""
-		end
-		resizePopup()
-		local w = main.AbsoluteSize.X / library.uiScale
-		wrapper.Size = UDim2.new(0, w, 0, contentHeight())
-		return w, contentHeight(), 0
-	end, function(open) openM:Goal(open and 1 or 0) end)
-
-	interact(main, function(h)
-		hoverM:Goal(h and 1 or 0)
-	end)
-	main.Activated:Connect(function()
-		if option.open then
-			option:Close()
-		else
-			option:Open()
-		end
-	end)
-	attachTooltip(main, option)
-
-	local function refreshSelection()
-		for name, item in next, option.items do
-			local selected = name == option.value
-			tween(item.text, 0.15, {TextColor3 = selected and theme.Text or theme.Dim})
-			if item.check then
-				paintIcon(item.check, theme.Accent)
-				for _, layer in ipairs(item.check.layers) do
-					tween(layer, 0.15, {ImageTransparency = selected and 0 or 1})
-				end
-			else
-				item.dot.BackgroundColor3 = theme.Accent
-				tween(item.dot, 0.15, {BackgroundTransparency = selected and 0 or 1})
+		local px = cap * (ITEM_H + 2)
+		local total, n = 0, 0
+		for _, item in next, option.items do
+			if item.button.Visible then
+				n = n + 1
+				total = total + item.h + 2
 			end
 		end
+		local lh = n == 0 and 44 or (math.min(total, px) + 6)
+		searchHolder.Visible = sh > 0
+		footer.Visible = fh > 0
+		content.Visible = n > 0
+		content.Position = UDim2.new(0, 0, 0, sh)
+		content.Size = UDim2.new(1, 0, 0, lh)
+		emptyLabel.Visible = n == 0
+		emptyLabel.Text = tostring(#option.entries == 0 and (option.emptyListText or "Danh sách trống") or (option.emptyText or "Không có kết quả"))
+		emptyLabel.Position = UDim2.new(0, 0, 0, sh)
+		footer.Position = UDim2.new(0, 0, 0, sh + lh)
+		wrapper.Size = UDim2.new(0, wrapper.Size.X.Offset, 0, sh + lh + fh)
+		content.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 8)
+		if option.open then
+			local x, y = popupPosition(main, wrapper.Size.X.Offset, sh + lh + fh, 0)
+			wrapper.Position = UDim2.fromOffset(x, y)
+		end
 	end
-	onTheme(refreshSelection)
+	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		if built then resizePopup() end
+	end)
 
-	function option:AddValue(value)
-		value = tostring(value)
-		if self.items[value] then return end
-		valueCount = valueCount + 1
+	--các dòng
+	local function paintItem(item, instant)
+		local e = item.entry
+		local selected = option.selected[e.key] == true
+		local dim = e.disabled and 0.55 or 0
+		local function set(obj, props)
+			if instant then
+				for k, v in pairs(props) do obj[k] = v end
+			else
+				tween(obj, 0.14, props)
+			end
+		end
+		set(item.button, {BackgroundTransparency = item.hover and not e.disabled and 0.9 or (selected and 0.945 or 1)})
+		set(item.text, {TextColor3 = selected and theme.Text or theme.Dim, TextTransparency = dim})
+		if item.desc then set(item.desc, {TextTransparency = dim}) end
+		item.bar.BackgroundColor3 = theme.Accent
+		set(item.bar, {BackgroundTransparency = selected and 0.1 or 1, Size = UDim2.new(0, 3, 0, selected and math.floor(item.h * 0.5) or 0)})
+		if item.lead then
+			paintIcon(item.lead, selected and theme.Text or theme.SubText)
+			for _, layer in ipairs(item.lead.layers) do set(layer, {ImageTransparency = dim}) end
+		end
+		if multi then
+			item.boxStroke.Color = selected and theme.Accent or theme.Fill
+			set(item.boxStroke, {Transparency = selected and 0 or 0.7})
+			set(item.box, {BackgroundTransparency = selected and 0 or 1})
+			item.box.BackgroundColor3 = theme.Accent
+			if item.tick then
+				item.tick.paint(theme.OnAccent)
+				item.tick.fade(selected and 0 or 1)
+			end
+		elseif item.check then
+			paintIcon(item.check, theme.Accent)
+			for _, layer in ipairs(item.check.layers) do
+				set(layer, {ImageTransparency = selected and 0 or 1})
+			end
+		elseif item.dot then
+			item.dot.BackgroundColor3 = theme.Accent
+			set(item.dot, {BackgroundTransparency = selected and 0 or 1})
+		end
+	end
 
+	local function onPick(e)
+		if disabled or e.disabled then return end
+		if multi then
+			option:Toggle(e.key)
+		else
+			if option.nullable == true and option.selected[e.key] then
+				option:SetValue("")
+			else
+				option:SetValue(e.key)
+			end
+			if option.closeOnSelect ~= false then option:Close() end
+		end
+		if multi and option.closeOnSelect == true then option:Close() end
+	end
+
+	local function buildRow(e)
+		if option.items[e.key] then return end
+		local hasDesc = e.desc ~= nil
+		local h = ITEM_H + (hasDesc and 14 or 0)
 		local btn = library:Create("TextButton", {
-			LayoutOrder = valueCount,
-			Size = UDim2.new(1, 0, 0, ITEM_H),
+			Name = "Item",
+			LayoutOrder = e.order or 0,
+			Size = UDim2.new(1, 0, 0, h),
 			BackgroundColor3 = theme.Fill,
 			BackgroundTransparency = 1,
 			Parent = content
 		})
 		corner(btn, 6)
+		local item = {entry = e, button = btn, h = h, hover = false}
 
-		local text = library:Create("TextLabel", {
-			Position = UDim2.new(0, 10, 0, 0),
-			Size = UDim2.new(1, -32, 1, 0),
+		item.bar = library:Create("Frame", {
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 2, 0.5, 0),
+			Size = UDim2.new(0, 3, 0, 0),
+			BackgroundColor3 = theme.Accent,
 			BackgroundTransparency = 1,
-			Text = value,
+			Parent = btn
+		})
+		corner(item.bar, 2)
+
+		local x = 12
+		if e.color then
+			local dot = library:Create("Frame", {
+				AnchorPoint = Vector2.new(0, 0.5),
+				Position = UDim2.new(0, x, 0.5, 0),
+				Size = UDim2.new(0, 10, 0, 10),
+				BackgroundColor3 = e.color,
+				Parent = btn
+			})
+			corner(dot, 5)
+			stroke(dot, theme.Fill, 1, 0.7)
+			x = x + 18
+		elseif e.icon then
+			item.lead = createIcon(btn, e.icon, 16, theme.SubText)
+			if item.lead then
+				item.lead.holder.AnchorPoint = Vector2.new(0, 0.5)
+				item.lead.holder.Position = UDim2.new(0, x, 0.5, 0)
+				x = x + 24
+			end
+		end
+		local trail = multi and 34 or 30
+		item.text = library:Create("TextLabel", {
+			Position = UDim2.new(0, x, 0, hasDesc and 4 or 0),
+			Size = UDim2.new(1, -(x + trail), 0, hasDesc and 18 or h),
+			BackgroundTransparency = 1,
+			Text = e.name,
 			TextSize = 13,
 			TextColor3 = theme.Dim,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 			Parent = btn
 		})
-
-		--mục đang chọn: dấu tick (icon); không có icon thì dùng chấm tròn như cũ
-		local check = createIcon(btn, {"lucide:check"}, 14, theme.Accent)
-		if check then
-			check.holder.AnchorPoint = Vector2.new(1, 0.5)
-			check.holder.Position = UDim2.new(1, -8, 0.5, 0)
-			setIconTransparency(check, 1)
+		if hasDesc then
+			item.desc = library:Create("TextLabel", {
+				Position = UDim2.new(0, x, 0, 22),
+				Size = UDim2.new(1, -(x + trail), 0, 14),
+				BackgroundTransparency = 1,
+				Text = e.desc,
+				TextSize = 11,
+				TextColor3 = theme.SubText,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Parent = btn
+			})
 		end
 
-		local dot = library:Create("Frame", {
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -10, 0.5, 0),
-			Size = UDim2.new(0, 6, 0, 6),
-			BackgroundColor3 = theme.Accent,
-			BackgroundTransparency = 1,
-			Visible = check == nil,
-			Parent = btn
-		})
-		corner(dot, 3)
+		if multi then
+			item.box = library:Create("Frame", {
+				AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -10, 0.5, 0),
+				Size = UDim2.new(0, 16, 0, 16),
+				BackgroundColor3 = theme.Accent,
+				BackgroundTransparency = 1,
+				Parent = btn
+			})
+			corner(item.box, 5)
+			item.boxStroke = stroke(item.box, theme.Fill, 1, 0.7)
+			item.tick = glyph(item.box, {"lucide:check"}, "plus", 12, theme.OnAccent)
+			item.tick.fade(1)
+		else
+			item.check = createIcon(btn, {"lucide:check"}, 14, theme.Accent)
+			if item.check then
+				item.check.holder.AnchorPoint = Vector2.new(1, 0.5)
+				item.check.holder.Position = UDim2.new(1, -8, 0.5, 0)
+				setIconTransparency(item.check, 1)
+			else
+				item.dot = library:Create("Frame", {
+					AnchorPoint = Vector2.new(1, 0.5),
+					Position = UDim2.new(1, -10, 0.5, 0),
+					Size = UDim2.new(0, 6, 0, 6),
+					BackgroundColor3 = theme.Accent,
+					BackgroundTransparency = 1,
+					Parent = btn
+				})
+				corner(item.dot, 3)
+			end
+		end
 
 		btn.InputBegan:Connect(function(input)
 			if input.UserInputType == moveInput or input.UserInputType == touchInput then
-				tween(btn, 0.12, {BackgroundTransparency = 0.92})
+				item.hover = true
+				paintItem(item)
 			end
 		end)
 		btn.InputEnded:Connect(function(input)
 			if input.UserInputType == moveInput or input.UserInputType == touchInput then
-				tween(btn, 0.12, {BackgroundTransparency = 1})
+				item.hover = false
+				paintItem(item)
 			end
 		end)
 		btn.Activated:Connect(function()
-			self:SetValue(value)
-			self:Close()
+			onPick(e)
 		end)
 
-		self.items[value] = {button = btn, text = text, dot = dot, check = check}
-		refreshSelection()
+		option.items[e.key] = item
+		paintItem(item, true)
+	end
+
+	local function applyOrder()
+		for _, item in next, option.items do
+			item.button.LayoutOrder = item.entry.order or 0
+		end
+	end
+
+	ensureBuilt = function()
+		if built then return end
+		built = true
+		for _, e in ipairs(option.entries) do buildRow(e) end
+		applyOrder()
+	end
+
+	local function clearRows()
+		for _, item in next, option.items do
+			item.button:Destroy()
+		end
+		option.items = {}
+	end
+
+	local function applyFilter()
+		local q = string.lower(searchBox.Text)
+		searchClear.Visible = q ~= ""
+		for _, item in next, option.items do
+			local e = item.entry
+			local show = q == ""
+				or string.find(string.lower(e.name), q, 1, true) ~= nil
+				or (e.desc ~= nil and string.find(string.lower(e.desc), q, 1, true) ~= nil)
+			item.button.Visible = show
+		end
 		resizePopup()
 	end
-
-	if not table.find(option.values, option.value) then
-		option:AddValue(option.value)
-	end
-
-	for _, value in next, option.values do
-		option:AddValue(tostring(value))
-	end
-
-	function option:RemoveValue(value)
-		value = tostring(value)
-		local item = self.items[value]
-		if item then
-			item.button:Destroy()
-			self.items[value] = nil
-			valueCount = valueCount - 1
-			resizePopup()
+	searchBox:GetPropertyChangedSignal("Text"):Connect(applyFilter)
+	searchBox.FocusLost:Connect(function(enter)
+		if not enter or disabled or searchBox.Text == "" then return end
+		local list = visibleItems()
+		table.sort(list, function(a, b) return (a.entry.order or 0) < (b.entry.order or 0) end)
+		for _, item in ipairs(list) do
+			if not item.entry.disabled then
+				onPick(item.entry)
+				break
+			end
 		end
-		if self.value == value then
-			self:SetValue("")
+	end)
+
+	setupPopup(option, main, wrapper, scale, function()
+		ensureBuilt()
+		if searchBox.Text ~= "" then searchBox.Text = "" end
+		for _, item in next, option.items do item.button.Visible = true end
+		searchClear.Visible = false
+		resizePopup()
+		local w = main.AbsoluteSize.X / library.uiScale
+		wrapper.Size = UDim2.new(0, w, 0, wrapper.Size.Y.Offset)
+		--cuộn tới mục đang chọn
+		local y, target = 0, nil
+		for _, e in ipairs(option.entries) do
+			local item = option.items[e.key]
+			if item then
+				if option.selected[e.key] and not target then target = y end
+				y = y + item.h + 2
+			end
 		end
-	end
+		content.CanvasPosition = Vector2.new(0, target and math.max(0, target - (ITEM_H + 2)) or 0)
+		return w, wrapper.Size.Y.Offset, 0
+	end, function(open)
+		openM:Goal(open and 1 or 0)
+		if open then
+			if searchVisible() and not TOUCH then
+				task.defer(function()
+					if option.open and searchBox.Parent then searchBox:CaptureFocus() end
+				end)
+			end
+		elseif searchBox:IsFocused() then
+			searchBox:ReleaseFocus()
+		end
+	end)
 
-	function option:SetValue(value)
-		library.flags[self.flag] = tostring(value)
-		self.value = tostring(value)
-		listvalue.Text = self.value
-		refreshSelection()
-		self.callback(value)
-	end
+	interact(main, function(h)
+		if disabled then h = false end
+		hoverM:Goal(h and 1 or 0)
+	end)
+	main.Activated:Connect(function()
+		if disabled then return end
+		if option.open then
+			option:Close()
+		else
+			option:Open()
+		end
+	end)
+	clearBtn.InputBegan:Connect(function(input)
+		if input.UserInputType == moveInput then
+			clearHover = true
+			paint()
+		end
+	end)
+	clearBtn.InputEnded:Connect(function(input)
+		if input.UserInputType == moveInput then
+			clearHover = false
+			paint()
+		end
+	end)
+	clearBtn.Activated:Connect(function()
+		if disabled then return end
+		option:ClearSelection()
+	end)
+	attachTooltip(main, option)
+	onTheme(function()
+		for _, item in next, option.items do paintItem(item, true) end
+	end)
 
-	refreshSelection()
+	option._ui = {
+		add = function(e)
+			if built then
+				buildRow(e)
+				applyOrder()
+				resizePopup()
+			end
+			refreshField()
+		end,
+		remove = function(e)
+			local item = option.items[e.key]
+			if item then
+				item.button:Destroy()
+				option.items[e.key] = nil
+			end
+			if built then
+				applyOrder()
+				resizePopup()
+			end
+			refreshField()
+		end,
+		rebuild = function()
+			clearRows()
+			if built then
+				for _, e in ipairs(option.entries) do buildRow(e) end
+				applyOrder()
+				resizePopup()
+			end
+			refreshField()
+		end,
+		selection = function()
+			refreshField()
+			for _, item in next, option.items do paintItem(item) end
+		end,
+		itemState = function(e)
+			local item = option.items[e.key]
+			if item then paintItem(item) end
+		end,
+		field = refreshField,
+		resize = function()
+			if built then resizePopup() end
+		end,
+		text = function() caption.Text = option.text end,
+		icon = function()
+			if icon then icon.holder:Destroy() end
+			icon, shift = rowIcon(option, main, 12, 0.5, 0)
+			caption.Position = UDim2.new(0, 12 + shift, 0, 8)
+			listvalue.Position = UDim2.new(0, 12 + shift, 0, 23)
+			caption.Size = UDim2.new(1, -(46 + shift), 0, 13)
+			layoutRight()
+			paint()
+		end,
+		disabled = function(state)
+			disabled = state
+			disM:Goal(state and 1 or 0)
+			if state then
+				hoverM:Goal(0)
+				if option.open then option:Close() end
+			end
+			refreshField()
+		end,
+		visible = function()
+			main.Visible = option.visible
+			if not option.visible then
+				hideTip()
+				if option.open then option:Close() end
+			end
+		end,
+		destroy = function()
+			if option.open then option:Close() end
+			hideTip()
+			wrapper:Destroy()
+			main:Destroy()
+		end,
+	}
+
+	refreshField()
+	paint()
 	return option
 end
 
@@ -3231,18 +5039,13 @@ local function getFnctions(parent)
 		option = typeof(option) == "table" and option or {}
 		option.icon = option.icon or option.Icon
 		option.text = tostring(option.text)
-		option.min = typeof(option.min) == "number" and option.min or 0
-		option.max = typeof(option.max) == "number" and option.max or 0
-		option.dual = typeof(option.dual) == "boolean" and option.dual or false
-		option.value = math.clamp(typeof(option.value) == "number" and option.value or option.min, option.min, option.max)
-		option.value2 = typeof(option.value2) == "number" and option.value2 or option.max
 		option.callback = typeof(option.callback) == "function" and option.callback or function() end
-		option.float = typeof(option.value) == "number" and option.float or 1
 		option.type = "slider"
 		option.position = #self.options
 		option.flag = option.flag or option.text
-		library.flags[option.flag] = option.value
+		sliderInit(option)
 		table.insert(self.options, option)
+		sliderApi(option)
 
 		return option
 	end
@@ -3251,15 +5054,14 @@ local function getFnctions(parent)
 		option = typeof(option) == "table" and option or {}
 		option.icon = option.icon or option.Icon
 		option.text = tostring(option.text)
-		option.values = typeof(option.values) == "table" and option.values or {}
-		option.value = tostring(option.value or option.values[1] or "")
 		option.callback = typeof(option.callback) == "function" and option.callback or function() end
 		option.open = false
 		option.type = "list"
 		option.position = #self.options
 		option.flag = option.flag or option.text
-		library.flags[option.flag] = option.value
+		listInit(option)
 		table.insert(self.options, option)
+		listApi(option)
 
 		return option
 	end

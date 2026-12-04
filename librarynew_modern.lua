@@ -1,80 +1,3 @@
---[[
-	Tora UI Library - v4 (đen trắng, hiện đại, có icon)
-
-	API giữ nguyên như bản gốc:
-		local window = library:CreateWindow("Title")
-		window:AddLabel / AddToggle / AddButton / AddBind / AddSlider / AddList / AddBox / AddColor / AddFolder
-		library:Init()
-		library:Close()          -- ẩn / hiện toàn bộ UI
-		library.flags
-
-	Mới trong v2:
-		window:AddDivider()                       -- đường kẻ phân nhóm
-		AddToggle({... tooltip = "mô tả"})        -- tooltip khi rê chuột (mọi loại control đều dùng được)
-		library:Notify({Title = "", Content = "", Duration = 4})   -- thông báo góc phải dưới
-		library:SetAccent(c)                      -- c là Color3 hoặc tên trong library.themes
-		library:SetTransparency(0..0.5)           -- độ trong suốt của window
-		library.mobileButton = true / false       -- nút tròn bật/tắt UI (mặc định tự bật trên điện thoại)
-		library:Destroy()
-		library.theme                             -- bảng màu / độ trong suốt
-
-	Mới trong v3 (chạy tốt trên các thiết bị chạy được executor: PC / điện thoại / máy tính bảng):
-		library.device = "Phone" | "Tablet" | "Desktop"             -- tự nhận diện (có thể gán trước khi Init để ép)
-		library.touch = true / false                                    -- đang dùng cảm ứng (nút to hơn, dễ bấm hơn)
-		Tự co giãn UI theo độ phân giải, xoay màn hình, đổi kích thước cửa sổ:
-			library:SetScale("auto")  /  library:SetScale(1.2)         -- "auto" là mặc định
-		library:Arrange()                                               -- xếp lại các window cho vừa màn hình
-		library:Relayout()                                              -- tính lại bố cục (tự gọi khi đổi kích thước)
-		library.toggleKey = Enum.KeyCode.RightShift                     -- phím bật / tắt UI trên PC (mặc định tắt)
-		library.notifyPosition = "TopRight" | "BottomRight"             -- mặc định: cảm ứng ở trên, PC ở dưới
-		library.lite = true / false                                     -- bỏ bóng đổ cho máy yếu (mặc định bật trên điện thoại)
-		Điện thoại: AddBind chạm là chạy (không cần bàn phím), tooltip hiện khi nhấn giữ,
-					bàn phím ảo tự đẩy UI lên để không che ô nhập, kéo window / slider mượt hơn
-
-	Mới trong v4 (icon - dùng module Footagesus/Icons: lucide / solar / craft / geist / sfsymbols / gravity):
-		library:CreateWindow("Tiêu đề", "lucide:settings")                   -- icon ở tiêu đề window
-		window:AddFolder("Tên", "lucide:folder")                              -- icon ở folder
-		AddLabel / AddToggle / AddButton / AddBind / AddSlider / AddList / AddBox / AddColor({text = "...", icon = "lucide:zap"})
-		library:Notify({Title = "", Content = "", Icon = "lucide:bell"})      -- hoặc Type = "success" | "error" | "warning" | "info"
-		Tên icon: "gói:tên" (vd "lucide:home", "solar:home-bold"), hoặc chỉ "home" (dùng gói mặc định), hoặc rbxassetid://... / số
-		library:SetIconPack("lucide")                                         -- đổi gói mặc định
-		library:AddIcons("custom", {logo = 123456})                           -- thêm icon riêng, dùng như "custom:logo"
-		library:GetIcon("lucide:home")  /  library:CreateIcon(parent, "lucide:home", 16, Color3)
-		library.useIcons = false                                              -- tắt toàn bộ icon (UI quay về dạng vẽ tay)
-		Gói icon chỉ tải khi cần (lần đầu dùng). Tải lỗi hoặc không có tên icon thì UI tự quay về dạng không icon.
-	Mới trong v4.1 (Toggle & Button) - mọi hàm dùng được cả trước lẫn sau library:Init():
-		local tg = window:AddToggle({text = "...", icon = "lucide:zap", state = false, tooltip = "...", disabled = false, visible = true, callback = function(state) end})
-			tg:SetState(bool, silent)  tg:GetState()  tg:Toggle()  tg:OnChanged(fn) -> {Disconnect}
-			tg:SetText / GetText / SetIcon / SetTooltip / SetCallback / SetDisabled / IsDisabled / SetVisible / Destroy
-		local bt = window:AddButton({text = "...", icon = "lucide:play", style = "primary" | "danger" | "success" | "default", color = Color3, disabled = false, visible = true, loading = false})
-			bt:Fire() (= bt:Click())  bt:OnClick(fn) -> {Disconnect}
-			bt:SetText / GetText / SetIcon / SetTooltip / SetCallback / SetStyle(style, color) / SetDisabled / IsDisabled / SetLoading / IsLoading / SetVisible / Destroy
-		tg.Instance / bt.Instance = GuiObject gốc (có sau Init).  silent = true: chỉ đổi giao diện + flag, không gọi callback.
-		Trước Init các hàm chỉ đặt dữ liệu ban đầu (SetState trước Init không gọi callback; Fire trước Init thì có). Callback / OnChanged / OnClick lỗi chỉ in cảnh báo, không làm hỏng UI.
-		Style: "primary" = nút đặc màu nhấn, "danger" = đỏ, "success" = xanh lá, color = tự chọn màu. Bấm nút có vệt sáng quét qua (tắt khi library.lite = true).
-	Mới trong v4.2 (AddSlider & AddList viết lại) - mọi hàm dùng được cả trước lẫn sau library:Init(), callback / listener lỗi chỉ in cảnh báo:
-		local sl = window:AddSlider({text = "Tốc độ", min = 0, max = 100, value = 16, step = 1, default = 16, suffix = " st", icon = "lucide:gauge", tooltip = "...",
-			callback = function(value) end})
-			dual = true                      -- hai núm: value = đầu dưới, value2 = đầu trên, minGap = khoảng cách tối thiểu; callback(thấp, cao); flag = {thấp, cao}
-			decimals = 2, prefix = "$", suffix = "%", thousands = true, format = function(v) return v .. "x" end  (hoặc "%.1f s")
-			marks = {0, 25, 50}  hoặc  {[0] = "Tắt", [100] = "Max"}  hoặc  {{value = 50, label = "Giữa"}};  snapToMarks = true;  showRange = true (nhãn min / max)
-			buttons = true (nút - / +, giữ để lặp)   editable = false (khoá ô nhập)   resettable = false (ẩn nút đặt lại)   bubble = false (tắt bóng giá trị khi kéo)
-			live = false (chỉ gọi callback khi thả tay)   fillFrom = 0 (thanh màu bắt đầu từ giá trị này, hợp với thang âm)   disabled / visible
-			Thao tác: kéo / chạm thanh; gõ số vào ô giá trị (dual: "20-80"); giữ Shift khi kéo = chỉnh chậm 10 lần; chuột phải lên thanh hoặc bấm nút xoay = về mặc định
-			sl:SetValue(v, silent)  sl:SetValue(thấp, cao, silent)  sl:GetValue()  sl:Reset(silent)  sl:SetDefault  sl:SetRange(min, max)  sl:SetMin / SetMax / SetStep
-			sl:SetMarks(marks, snap)  sl:SetShowRange  sl:SetButtons  sl:SetSuffix / SetPrefix / SetDecimals / SetFormat  sl:SetEditable
-			sl:SetText / GetText / SetIcon / SetTooltip / SetCallback / SetDisabled / IsDisabled / SetVisible / Destroy   sl:OnChanged(fn)  sl:OnRelease(fn) -> {Disconnect}
-		local ls = window:AddList({text = "Chế độ", values = {"A", "B", {name = "C", value = 3, icon = "lucide:zap", description = "mô tả", disabled = false, color = Color3}}, value = "A",
-			callback = function(value, key) end})
-			multi = true                     -- chọn nhiều: value = {"A", "B"}; callback(danhSách, mụcVừaĐổi, đangChọn); flag = mảng tên mục
-			search = true | false (mặc định tự hiện khi > 7 mục)   sort = true   nullable = true (bấm lại mục đang chọn để bỏ chọn)   closeOnSelect   maxVisible = 5
-			placeholder, searchPlaceholder, emptyText, selectAllText, clearText   actions = false (ẩn Chọn tất cả / Bỏ chọn)   disabled / visible
-			Mục dạng bảng: callback nhận field value nếu có, không thì tên mục. Tên mục là khoá (trùng tên thì thêm field key). Enter trong ô tìm kiếm = chọn mục đầu tiên khớp.
-			ls:SetValue(v, silent)  ls:GetValue()  ls:GetSelected()  ls:Select / Deselect / Toggle / IsSelected  ls:SelectAll / ClearSelection
-			ls:AddValue(v)  ls:AddValues(list)  ls:RemoveValue(v)  ls:SetValues(list) (= Refresh)  ls:Clear()  ls:GetItems()  ls:HasValue(v)  ls:SetItemDisabled(v, bool)
-			ls:SetPlaceholder / SetSearch / SetText / SetIcon / SetTooltip / SetCallback / SetDisabled / SetVisible / Open / Close / Destroy   ls:OnChanged(fn) -> {Disconnect}
-]]
-
 local library = {
 	flags = {}, windows = {}, open = true, zIndex = 1, mobileButton = nil,
 	uiScale = 1, scaleSetting = "auto", toggleKey = nil, notifyPosition = nil,
@@ -2680,6 +2603,39 @@ local function sliderApi(option)
 	function option:SetPrefix(s) self.prefix = s; sliderBuildMarks(self); refresh(self); if self._ui then self._ui.layout() end end
 	function option:SetDecimals(n) self.decimals = n; sliderBuildMarks(self); refresh(self); if self._ui then self._ui.layout() end end
 	function option:SetFormat(f) self.format = f; sliderBuildMarks(self); refresh(self); if self._ui then self._ui.layout() end end
+	--gọi lại callback + listener với giá trị hiện tại
+	function option:Fire()
+		if self.destroyed then return end
+		sliderEmit(self)
+	end
+	function option:GetMin() return self.min end
+	function option:GetMax() return self.max end
+	function option:GetStep() return self.step end
+	function option:GetRange() return self.min, self.max end
+	function option:GetDefault()
+		if self.dual then return self.default, self.default2 end
+		return self.default
+	end
+	function option:IsVisible() return self.visible ~= false end
+	function option:SetBubble(state) self.bubble = state ~= false end
+	function option:SetLive(state) self.live = state ~= false end
+	function option:SetResettable(state)
+		self.resettable = state ~= false
+		if self._ui then self._ui.update() end
+	end
+	function option:SetMinGap(n, silent)
+		self.minGap = tonumber(n) or 0
+		if self.dual then sliderCommit(self, self.value, self.value2, silent, false) end
+	end
+	function option:SetFillFrom(v)
+		self.fillFrom = tonumber(v)
+		if self._ui then self._ui.update() end
+	end
+	function option:SetThousands(state)
+		self.thousands = state and true or false
+		sliderBuildMarks(self)
+		if self._ui then self._ui.layout() end
+	end
 	function option:SetText(text)
 		self.text = tostring(text)
 		if self._ui then self._ui.text() end
@@ -3765,6 +3721,76 @@ local function listApi(option)
 		e.disabled = state and true or false
 		if self._ui then self._ui.itemState(e) end
 	end
+	--cập nhật một mục: props = {name, value, icon, description, disabled, color} (icon / description / color = false để xoá)
+	function option:UpdateValue(v, props)
+		if self.destroyed or type(props) ~= "table" then return end
+		local e = listFind(self, v)
+		if not e then return end
+		local name = props.name or props.Name or props.text or props.Text or props.label or props.Label
+		if name ~= nil then e.name = tostring(name) end
+		if props.value ~= nil then e.raw = props.value end
+		if props.icon ~= nil then e.icon = props.icon ~= false and props.icon or nil end
+		local desc = props.description
+		if desc == nil then desc = props.desc end
+		if desc ~= nil then e.desc = (desc ~= false and tostring(desc) ~= "") and tostring(desc) or nil end
+		if props.disabled ~= nil then e.disabled = props.disabled == true end
+		if props.color ~= nil then e.color = typeof(props.color) == "Color3" and props.color or nil end
+		listReorder(self)
+		if self._ui then self._ui.update(e) end
+	end
+	function option:SetItemText(v, text) self:UpdateValue(v, {name = text}) end
+	function option:SetItemIcon(v, icon)
+		if icon == nil then icon = false end
+		self:UpdateValue(v, {icon = icon})
+	end
+	function option:SetItemDescription(v, desc)
+		if desc == nil then desc = false end
+		self:UpdateValue(v, {description = desc})
+	end
+	function option:GetEntries()
+		local out = {}
+		for i, e in ipairs(self.entries) do
+			out[i] = {key = e.key, name = e.name, value = e.raw, icon = e.icon, description = e.desc, disabled = e.disabled, color = e.color,
+				selected = self.selected[e.key] == true}
+		end
+		return out
+	end
+	function option:GetCount() return #self.entries end
+	function option:IsOpen() return self.open == true end
+	function option:IsVisible() return self.visible ~= false end
+	--gọi lại callback + listener với lựa chọn hiện tại
+	function option:Fire()
+		if self.destroyed then return end
+		listEmit(self, nil, nil)
+	end
+	function option:OnOpen(fn) return addEvent(self, "open", fn) end
+	function option:OnClose(fn) return addEvent(self, "close", fn) end
+	function option:SetNullable(state)
+		self.nullable = state and true or false
+		if self._ui then self._ui.field() end
+	end
+	function option:SetSort(state)
+		self.sort = state and true or false
+		listReorder(self)
+		if self._ui then self._ui.order() end
+	end
+	function option:SetMaxVisible(n)
+		self.maxVisible = tonumber(n)
+		if self._ui then self._ui.resize() end
+	end
+	function option:SetCloseOnSelect(state) self.closeOnSelect = state end
+	function option:SetActions(state)
+		self.actions = state
+		if self._ui then self._ui.resize() end
+	end
+	function option:SetEmptyText(text)
+		self.emptyText = text
+		if self._ui then self._ui.resize() end
+	end
+	function option:SetSearchPlaceholder(text)
+		self.searchPlaceholder = text
+		if self._ui then self._ui.search() end
+	end
 	function option:SetPlaceholder(text)
 		self.placeholder = text
 		if self._ui then self._ui.field() end
@@ -3816,8 +3842,23 @@ local function listApi(option)
 end
 
 --============================== LIST: GIAO DIỆN ==============================
+--Phím điều hướng cho popup đang mở (Lên / Xuống / Enter / Esc) - một kết nối dùng chung
+local listKeys = {}
+local function ensureListKeys()
+	if listKeys.hooked then return end
+	listKeys.hooked = true
+	bind(inputService.InputBegan, function(input)
+		local a = listKeys.active
+		if a and input.UserInputType == Enum.UserInputType.Keyboard then
+			a.key(input.KeyCode)
+		end
+	end)
+end
+
 local function createList(option, parent, holder)
-	local MAX_ITEMS, SEARCH_MIN = math.max(3, tonumber(option.maxVisible) or 5), 7
+	local SEARCH_MIN = 7
+	local BUILD_NOW, BUILD_CHUNK = 60, 40 --danh sách lớn: dựng dần để không giật
+	local buildToken, cursorKey = 0, nil
 	local multi = option.multi == true
 	local disabled = option.disabled == true or option.Disabled == true
 	option.disabled = disabled
@@ -4117,19 +4158,10 @@ local function createList(option, parent, holder)
 		return #option.entries > SEARCH_MIN
 	end
 
-	local function visibleItems()
-		local out = {}
-		for _, e in ipairs(option.entries) do
-			local item = option.items[e.key]
-			if item and item.button.Visible then out[#out + 1] = item end
-		end
-		return out
-	end
-
 	resizePopup = function()
 		local sh = searchVisible() and 38 or 0
 		local fh = (multi and option.actions ~= false and #option.entries > 1) and 36 or 0
-		local cap = math.max(3, math.min(MAX_ITEMS, math.floor((screenSize().Y * 0.5) / (ITEM_H + 2))))
+		local cap = math.max(3, math.min(math.max(3, tonumber(option.maxVisible) or 5), math.floor((screenSize().Y * 0.5) / (ITEM_H + 2))))
 		local px = cap * (ITEM_H + 2)
 		local total, n = 0, 0
 		for _, item in next, option.items do
@@ -4171,7 +4203,8 @@ local function createList(option, parent, holder)
 				tween(obj, 0.14, props)
 			end
 		end
-		set(item.button, {BackgroundTransparency = item.hover and not e.disabled and 0.9 or (selected and 0.945 or 1)})
+		local lit = (item.hover or item.cursor) and not e.disabled
+		set(item.button, {BackgroundTransparency = lit and 0.9 or (selected and 0.945 or 1)})
 		set(item.text, {TextColor3 = selected and theme.Text or theme.Dim, TextTransparency = dim})
 		if item.desc then set(item.desc, {TextTransparency = dim}) end
 		item.bar.BackgroundColor3 = theme.Accent
@@ -4215,6 +4248,12 @@ local function createList(option, parent, holder)
 		if multi and option.closeOnSelect == true then option:Close() end
 	end
 
+	local function matches(e, q)
+		if q == "" then return true end
+		return string.find(string.lower(e.name), q, 1, true) ~= nil
+			or (e.desc ~= nil and string.find(string.lower(e.desc), q, 1, true) ~= nil)
+	end
+
 	local function buildRow(e)
 		if option.items[e.key] then return end
 		local hasDesc = e.desc ~= nil
@@ -4229,6 +4268,7 @@ local function createList(option, parent, holder)
 		})
 		corner(btn, 6)
 		local item = {entry = e, button = btn, h = h, hover = false}
+		btn.Visible = matches(e, string.lower(searchBox.Text))
 
 		item.bar = library:Create("Frame", {
 			AnchorPoint = Vector2.new(0, 0.5),
@@ -4344,44 +4384,155 @@ local function createList(option, parent, holder)
 		end
 	end
 
+	local function sortedEntries()
+		local list = {}
+		for i, e in ipairs(option.entries) do list[i] = e end
+		table.sort(list, function(x, y) return (x.order or 0) < (y.order or 0) end)
+		return list
+	end
+
 	ensureBuilt = function()
 		if built then return end
 		built = true
-		for _, e in ipairs(option.entries) do buildRow(e) end
+		local list = sortedEntries()
+		local limit = BUILD_NOW
+		for i, e in ipairs(list) do
+			if option.selected[e.key] then
+				limit = math.max(limit, i + 12) --luôn dựng sẵn tới mục đang chọn
+				break
+			end
+		end
+		local pending = {}
+		for i, e in ipairs(list) do
+			if i <= limit then buildRow(e) else pending[#pending + 1] = e end
+		end
 		applyOrder()
+		if #pending > 0 then
+			buildToken = buildToken + 1
+			local token = buildToken
+			task.spawn(function()
+				local n = 0
+				for _, e in ipairs(pending) do
+					if token ~= buildToken or option.destroyed then return end
+					if option.byKey[e.key] == e then
+						buildRow(e)
+						n = n + 1
+						if n % BUILD_CHUNK == 0 then
+							applyOrder()
+							resizePopup()
+							task.wait()
+						end
+					end
+				end
+				if token == buildToken and not option.destroyed then
+					applyOrder()
+					resizePopup()
+				end
+			end)
+		end
 	end
 
 	local function clearRows()
+		buildToken = buildToken + 1
 		for _, item in next, option.items do
 			item.button:Destroy()
 		end
 		option.items = {}
+		cursorKey = nil
+	end
+
+	local function setCursor(key)
+		local old = cursorKey and option.items[cursorKey]
+		cursorKey = key
+		if old then
+			old.cursor = false
+			paintItem(old)
+		end
+		local new = key and option.items[key]
+		if new then
+			new.cursor = true
+			paintItem(new)
+		end
 	end
 
 	local function applyFilter()
 		local q = string.lower(searchBox.Text)
 		searchClear.Visible = q ~= ""
 		for _, item in next, option.items do
-			local e = item.entry
-			local show = q == ""
-				or string.find(string.lower(e.name), q, 1, true) ~= nil
-				or (e.desc ~= nil and string.find(string.lower(e.desc), q, 1, true) ~= nil)
-			item.button.Visible = show
+			item.button.Visible = matches(item.entry, q)
 		end
+		setCursor(nil)
 		resizePopup()
 	end
 	searchBox:GetPropertyChangedSignal("Text"):Connect(applyFilter)
+	local function visibleSorted()
+		local list = {}
+		for _, item in next, option.items do
+			if item.button.Visible then list[#list + 1] = item end
+		end
+		table.sort(list, function(x, y) return (x.entry.order or 0) < (y.entry.order or 0) end)
+		return list
+	end
+
 	searchBox.FocusLost:Connect(function(enter)
-		if not enter or disabled or searchBox.Text == "" then return end
-		local list = visibleItems()
-		table.sort(list, function(a, b) return (a.entry.order or 0) < (b.entry.order or 0) end)
-		for _, item in ipairs(list) do
+		if not enter or disabled then return end
+		local cur = cursorKey and option.items[cursorKey]
+		if cur and cur.button.Visible and not cur.entry.disabled then
+			onPick(cur.entry)
+			return
+		end
+		if searchBox.Text == "" then return end
+		for _, item in ipairs(visibleSorted()) do
 			if not item.entry.disabled then
 				onPick(item.entry)
 				break
 			end
 		end
 	end)
+
+	local function moveCursor(dir)
+		local list = visibleSorted()
+		local usable = {}
+		for _, it in ipairs(list) do
+			if not it.entry.disabled then usable[#usable + 1] = it end
+		end
+		local n = #usable
+		if n == 0 then return end
+		local idx
+		for i, it in ipairs(usable) do
+			if it.entry.key == cursorKey then
+				idx = i
+				break
+			end
+		end
+		if idx then idx = (idx - 1 + dir) % n + 1 else idx = dir > 0 and 1 or n end
+		local target = usable[idx]
+		setCursor(target.entry.key)
+		local y = 0
+		for _, it in ipairs(list) do
+			if it == target then break end
+			y = y + it.h + 2
+		end
+		local top, viewH = content.CanvasPosition.Y, content.AbsoluteSize.Y
+		if y < top then
+			content.CanvasPosition = Vector2.new(0, y)
+		elseif y + target.h + 6 > top + viewH then
+			content.CanvasPosition = Vector2.new(0, y + target.h + 6 - viewH)
+		end
+	end
+
+	local function onKey(code)
+		if code == Enum.KeyCode.Down then
+			moveCursor(1)
+		elseif code == Enum.KeyCode.Up then
+			moveCursor(-1)
+		elseif code == Enum.KeyCode.Escape then
+			option:Close()
+		elseif (code == Enum.KeyCode.Return or code == Enum.KeyCode.KeypadEnter) and not searchBox:IsFocused() then
+			local cur = cursorKey and option.items[cursorKey]
+			if cur and not cur.entry.disabled then onPick(cur.entry) end
+		end
+	end
 
 	setupPopup(option, main, wrapper, scale, function()
 		ensureBuilt()
@@ -4391,28 +4542,30 @@ local function createList(option, parent, holder)
 		resizePopup()
 		local w = main.AbsoluteSize.X / library.uiScale
 		wrapper.Size = UDim2.new(0, w, 0, wrapper.Size.Y.Offset)
-		--cuộn tới mục đang chọn
+		--cuộn tới mục đang chọn (tính theo thứ tự đã sắp xếp)
 		local y, target = 0, nil
-		for _, e in ipairs(option.entries) do
-			local item = option.items[e.key]
-			if item then
-				if option.selected[e.key] and not target then target = y end
-				y = y + item.h + 2
-			end
+		for _, e in ipairs(sortedEntries()) do
+			if option.selected[e.key] and not target then target = y end
+			y = y + ITEM_H + (e.desc and 14 or 0) + 2
 		end
 		content.CanvasPosition = Vector2.new(0, target and math.max(0, target - (ITEM_H + 2)) or 0)
 		return w, wrapper.Size.Y.Offset, 0
 	end, function(open)
 		openM:Goal(open and 1 or 0)
 		if open then
+			setCursor(nil)
+			ensureListKeys()
+			listKeys.active = {option = option, key = onKey}
 			if searchVisible() and not TOUCH then
 				task.defer(function()
 					if option.open and searchBox.Parent then searchBox:CaptureFocus() end
 				end)
 			end
-		elseif searchBox:IsFocused() then
-			searchBox:ReleaseFocus()
+		else
+			if listKeys.active and listKeys.active.option == option then listKeys.active = nil end
+			if searchBox:IsFocused() then searchBox:ReleaseFocus() end
 		end
+		fireEvent(option, open and "open" or "close")
 	end)
 
 	interact(main, function(h)
@@ -4471,12 +4624,34 @@ local function createList(option, parent, holder)
 		end,
 		rebuild = function()
 			clearRows()
+			built = false
+			if option.open then
+				ensureBuilt()
+				resizePopup()
+			end
+			refreshField()
+		end,
+		update = function(e)
+			local item = option.items[e.key]
+			if item then
+				item.button:Destroy()
+				option.items[e.key] = nil
+				if built then buildRow(e) end
+			end
 			if built then
-				for _, e in ipairs(option.entries) do buildRow(e) end
 				applyOrder()
 				resizePopup()
 			end
 			refreshField()
+		end,
+		order = function()
+			if built then
+				applyOrder()
+				resizePopup()
+			end
+		end,
+		search = function()
+			searchBox.PlaceholderText = tostring(option.searchPlaceholder or "Tìm kiếm...")
 		end,
 		selection = function()
 			refreshField()
@@ -4529,24 +4704,644 @@ local function createList(option, parent, holder)
 	return option
 end
 
+--[[ ============================================================================
+	BOX & COLOR v5  (AddBox / AddColor viết lại)
+	Cùng cách làm với Slider / List: dữ liệu + API nằm ở option (dùng được cả TRƯỚC lẫn SAU library:Init()),
+	giao diện chỉ đăng ký option._ui để nhận cập nhật. Callback / listener lỗi chỉ in cảnh báo, không làm hỏng UI.
+============================================================================ ]]
+
+local DANGER = Color3.fromRGB(255, 96, 96)
+local SUCCESS = Color3.fromRGB(78, 222, 140)
+
+--Chuỗi (có hỗ trợ UTF-8 khi môi trường có thư viện utf8)
+local function ulen(s)
+	if utf8 and utf8.len then return utf8.len(s) or #s end
+	return #s
+end
+
+local function usub(s, n) --giữ n ký tự đầu
+	if ulen(s) <= n then return s end
+	if utf8 and utf8.offset then
+		local pos = utf8.offset(s, n + 1)
+		if pos then return string.sub(s, 1, pos - 1) end
+	end
+	return string.sub(s, 1, n)
+end
+
+local function trimStr(s)
+	return (string.gsub(s, "^%s*(.-)%s*$", "%1"))
+end
+
+local function xmlEscape(s)
+	s = string.gsub(s, "&", "&amp;")
+	s = string.gsub(s, "<", "&lt;")
+	s = string.gsub(s, ">", "&gt;")
+	return s
+end
+
+local function measureText(text, size, font)
+	return textService:GetTextSize(text, size, font or Enum.Font.GothamMedium, Vector2.new(9e9, 9e9)).X
+end
+
+--Clipboard của executor (setclipboard / getclipboard ...). Không có thì trả về false / nil.
+local function clipboardSet(text)
+	local fn = setclipboard or toclipboard or set_clipboard or (Clipboard and Clipboard.set)
+	if typeof(fn) ~= "function" then return false end
+	return (pcall(fn, tostring(text)))
+end
+
+local function canPaste()
+	return typeof(getclipboard or get_clipboard or (Clipboard and Clipboard.get)) == "function"
+end
+
+local function clipboardGet()
+	local fn = getclipboard or get_clipboard or (Clipboard and Clipboard.get)
+	if typeof(fn) ~= "function" then return nil end
+	local ok, res = pcall(fn)
+	if ok and type(res) == "string" then return res end
+	return nil
+end
+
+local function labelOf(option, key, default)
+	local l = option.labels
+	if type(l) == "table" and l[key] ~= nil then return tostring(l[key]) end
+	return default
+end
+
+--Màu
+local function rgb8(c)
+	return math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5)
+end
+
+local function sameColor(a, b)
+	local r1, g1, b1 = rgb8(a)
+	local r2, g2, b2 = rgb8(b)
+	return r1 == r2 and g1 == g2 and b1 == b2
+end
+
+--"RRGGBB" (+ "AA" khi a < 1)
+local function hexOf(c, a)
+	local r, g, b = rgb8(c)
+	local s = string.format("%02X%02X%02X", r, g, b)
+	if a and a < 0.999 then
+		s = s .. string.format("%02X", math.floor(c01(a) * 255 + 0.5))
+	end
+	return s
+end
+
+--"#RGB", "#RGBA", "#RRGGBB", "#RRGGBBAA", "0xRRGGBB" -> Color3, alpha (hoặc nil)
+local function parseHex(text)
+	text = tostring(text or "")
+	text = string.gsub(text, "[%s#]", "")
+	text = string.gsub(text, "^0[xX]", "")
+	if text == "" or string.find(text, "[^%x]") then return nil end
+	local n = #text
+	if n == 3 or n == 4 then
+		local t = {}
+		for i = 1, n do
+			local ch = string.sub(text, i, i)
+			t[i] = ch .. ch
+		end
+		text = table.concat(t)
+		n = #text
+	end
+	if n ~= 6 and n ~= 8 then return nil end
+	local r = tonumber(string.sub(text, 1, 2), 16)
+	local g = tonumber(string.sub(text, 3, 4), 16)
+	local b = tonumber(string.sub(text, 5, 6), 16)
+	local a = n == 8 and (tonumber(string.sub(text, 7, 8), 16) / 255) or nil
+	return Color3.fromRGB(r, g, b), a
+end
+
+--Color3 | {r, g, b} (0-1 hoặc 0-255) | {R=, G=, B=} | "#hex" | BrickColor -> Color3 (+ alpha nếu là hex 8 số)
+local function toColor3(v, fallback)
+	local t = typeof(v)
+	if t == "Color3" then return v end
+	if t == "BrickColor" then return v.Color end
+	if t == "string" then
+		local c, a = parseHex(v)
+		if c then return c, a end
+	elseif t == "table" then
+		local r = tonumber(v[1] or v.R or v.r)
+		local g = tonumber(v[2] or v.G or v.g)
+		local b = tonumber(v[3] or v.B or v.b)
+		if r and g and b then
+			if r > 1 or g > 1 or b > 1 then
+				return Color3.fromRGB(math.clamp(r, 0, 255), math.clamp(g, 0, 255), math.clamp(b, 0, 255))
+			end
+			return Color3.new(math.clamp(r, 0, 1), math.clamp(g, 0, 1), math.clamp(b, 0, 1))
+		end
+	end
+	return fallback
+end
+
+--Nền caro (cho kênh alpha). Chỉ vẽ các ô tối trên nền sáng.
+--skip = "ends" (thanh bo tròn hai đầu: bỏ cột ngoài cùng) | "corners" (bỏ ô ở 4 góc) | nil
+local function checker(parent, w, h, cell, radius, skip)
+	local base = library:Create("Frame", {
+		Name = "Checker",
+		Size = UDim2.new(0, w, 0, h),
+		BackgroundColor3 = Color3.fromRGB(212, 212, 212),
+		Parent = parent
+	})
+	corner(base, radius)
+	local cols, rows = math.ceil(w / cell), math.ceil(h / cell)
+	for r = 0, rows - 1 do
+		for c = 0, cols - 1 do
+			if (r + c) % 2 == 0 then
+				local x, y = c * cell, r * cell
+				local cw, ch = math.min(cell, w - x), math.min(cell, h - y)
+				local atX = x == 0 or x + cw >= w
+				local atY = y == 0 or y + ch >= h
+				local skipIt = (skip == "ends" and atX) or (skip == "corners" and atX and atY)
+				if not skipIt then
+					library:Create("Frame", {
+						Position = UDim2.new(0, x, 0, y),
+						Size = UDim2.new(0, cw, 0, ch),
+						BackgroundColor3 = Color3.fromRGB(150, 150, 150),
+						Parent = base
+					})
+				end
+			end
+		end
+	end
+	return base
+end
+
+--============================== BOX: DỮ LIỆU + API ==============================
+--AddBox({
+--  text (nhãn nhỏ phía trên, để trống = không nhãn), icon, value, default, placeholder, flag, callback(value, enter), tooltip,
+--  description (dòng mô tả mờ phía dưới),
+--  multiline = true (nhiều dòng, tự cao ra: lines / minLines / maxLines),
+--  password = true (che chữ, có nút hiện / ẩn; maskChar),
+--  numeric = true | "int" (chỉ nhận số; min, max, step, decimals, snap; mũi tên Lên / Xuống / lăn chuột / nút - +; buttons = false để ẩn nút),
+--  maxLength, counter = false, filter = "%d" | "[%w_]" | function(text) -> text, transform = function(text) -> text,
+--  case = "lower" | "upper", trim = true,
+--  prefix, suffix (chữ cố định bên trái / phải ô nhập),
+--  required, requiredText, minLength, pattern ("^%d+$"), validate = function(value) -> true | false, "lỗi" | "lỗi", errorText,
+--  live = true (gọi callback khi đang gõ; liveDelay), clearOnSubmit, selectOnFocus, clearOnFocus,
+--  clearable (nút xoá, mặc định true), copyable (nút sao chép), pasteable (nút dán, cần getclipboard),
+--  suggestions = {"a", "b"} | function(text) -> list (gợi ý khi gõ; suggestMax, suggestOnEmpty),
+--  readonly, disabled, visible, labels = {...}
+--})
+--callback(value, enter): value là chuỗi (numeric: số); enter = true khi bấm Enter.
+local function numberText(option, n)
+	if n == nil then return "" end
+	local d = option._dec
+	if d and option._decFixed then
+		return string.format("%." .. d .. "f", n)
+	end
+	local s = string.format("%." .. (d or 6) .. "f", n)
+	if string.find(s, ".", 1, true) then
+		s = string.gsub(s, "0+$", "")
+		s = string.gsub(s, "%.$", "")
+	end
+	if s == "-0" then s = "0" end
+	return s
+end
+
+local function boxMeta(option)
+	option._decFixed = false
+	if option.numeric == "int" then
+		option._dec, option._decFixed = 0, true
+	elseif tonumber(option.decimals) then
+		option._dec, option._decFixed = math.max(0, math.floor(tonumber(option.decimals))), true
+	elseif tonumber(option.step) and tonumber(option.step) > 0 then
+		local d = decimalsOf(tonumber(option.step))
+		option._dec = d > 0 and d or nil --bước nguyên: cho phép số lẻ tự do
+	else
+		option._dec = nil
+	end
+end
+
+local function boxParseNumber(option, v)
+	local n
+	if type(v) == "number" then
+		n = v
+	else
+		local t = tostring(v == nil and "" or v)
+		t = string.gsub(t, "%s", "")
+		t = string.gsub(t, ",", ".")
+		n = tonumber(t)
+	end
+	if not n or n ~= n or n == math.huge or n == -math.huge then return nil end
+	if option.numeric == "int" then n = math.floor(n + 0.5) end
+	local step = tonumber(option.step)
+	if option.snap and step and step > 0 then n = roundTo(n, step) end
+	if tonumber(option.min) then n = math.max(tonumber(option.min), n) end
+	if tonumber(option.max) then n = math.min(tonumber(option.max), n) end
+	if option._dec then n = tonumber(string.format("%." .. option._dec .. "f", n)) or n end
+	if n == 0 then n = 0 end --tránh -0
+	return n
+end
+
+--Làm sạch chuỗi: dòng mới, hoa / thường, transform, filter, maxLength (không trim - trim chỉ khi chốt giá trị)
+local function boxCleanText(option, s)
+	s = tostring(s == nil and "" or s)
+	if option.multiline ~= true then
+		s = string.gsub(s, "[\r\n\t]+", " ")
+	end
+	if option.case == "lower" or option.lowercase == true then
+		s = string.lower(s)
+	elseif option.case == "upper" or option.uppercase == true then
+		s = string.upper(s)
+	end
+	if typeof(option.transform) == "function" then
+		local ok, r = pcall(option.transform, s)
+		if ok and type(r) == "string" then s = r end
+	end
+	local f = option.filter
+	if type(f) == "string" and f ~= "" then
+		local out = {}
+		for ch in string.gmatch(s, (utf8 and utf8.charpattern) or ".") do
+			if string.find(ch, f) then out[#out + 1] = ch end
+		end
+		s = table.concat(out)
+	elseif typeof(f) == "function" then
+		local ok, r = pcall(f, s)
+		if ok and type(r) == "string" then s = r end
+	end
+	local ml = tonumber(option.maxLength)
+	if ml and ml > 0 then s = usub(s, math.floor(ml)) end
+	return s
+end
+
+--Khi đang gõ ở chế độ số: chỉ giữ chữ số, một dấu thập phân, dấu âm ở đầu
+local function boxTypingNumeric(option, s)
+	s = tostring(s == nil and "" or s)
+	s = string.gsub(s, "[^%d%.,%-%+]", "")
+	local sign = string.match(s, "^[%-%+]") or ""
+	s = string.gsub(s, "[%-%+]", "")
+	if option.numeric == "int" then
+		s = string.gsub(s, "[%.,].*$", "")
+	else
+		local int, sep, frac = string.match(s, "^(%d*)([%.,]?)(.*)$")
+		frac = string.gsub(frac or "", "[%.,]", "")
+		s = (int or "") .. (sep or "") .. frac
+	end
+	if tonumber(option.min) and tonumber(option.min) >= 0 then sign = "" end
+	return sign .. s
+end
+
+--Kiểm tra hợp lệ: trả về true | false, thông báo
+local function boxValidate(option, value, text)
+	local empty = text == nil or text == ""
+	if empty then
+		if option.required then
+			return false, tostring(option.requiredText or "Bắt buộc nhập")
+		end
+		return true
+	end
+	local len = ulen(text)
+	local minLen = tonumber(option.minLength)
+	if minLen and len < minLen then
+		return false, tostring(option.minLengthText or ("Tối thiểu " .. math.floor(minLen) .. " ký tự"))
+	end
+	local p = option.pattern
+	if type(p) == "string" and p ~= "" then
+		if string.sub(p, 1, 1) ~= "^" then p = "^" .. p end
+		if string.sub(p, -1) ~= "$" then p = p .. "$" end
+		local ok, found = pcall(string.find, text, p)
+		if not (ok and found) then
+			return false, tostring(option.errorText or "Không hợp lệ")
+		end
+	end
+	if typeof(option.validate) == "function" then
+		local ok, r1, r2 = pcall(option.validate, value)
+		if ok then
+			if r1 == false then
+				return false, tostring(r2 or option.errorText or "Không hợp lệ")
+			elseif type(r1) == "string" then
+				return false, r1
+			end
+		else
+			warn("[Tora UI] validate lỗi: " .. tostring(r1))
+		end
+	end
+	return true
+end
+
+local function boxInit(option)
+	local nm = option.numeric
+	if nm == true or nm == "number" or nm == "float" then
+		option.numeric = "float"
+	elseif nm == "int" or nm == "integer" then
+		option.numeric = "int"
+	else
+		option.numeric = false
+	end
+	option.multiline = option.multiline == true or option.multiLine == true
+	option.password = option.password == true
+	boxMeta(option)
+	local initial = option.value
+	if initial == nil then initial = option.default end
+	if option.numeric then
+		local n = boxParseNumber(option, initial)
+		if n == nil then n = boxParseNumber(option, tonumber(option.min) or 0) end
+		option.value = n or 0
+	else
+		local s = boxCleanText(option, initial)
+		if option.trim then s = trimStr(s) end
+		option.value = s
+	end
+	option._initial = option.value
+end
+
+--chốt giá trị: user = người dùng chốt (blur / Enter / nút) -> luôn gọi callback; typing = đang gõ (không ghi đè ô nhập)
+local function boxCommit(option, raw, enter, silent, user, typing)
+	if option.destroyed then return false end
+	local ui = option._ui
+	local value, text
+	if option.numeric then
+		local t = trimStr(tostring(raw == nil and "" or raw))
+		if t == "" then
+			if option.required then
+				option._invalid, option._msg = true, tostring(option.requiredText or "Bắt buộc nhập")
+				if ui then ui.error() end
+				return false
+			end
+			option._invalid, option._msg = false, nil --bỏ trống: trả về giá trị cũ
+			if ui then ui.error(); ui.value(not typing) end
+			return false
+		end
+		value = boxParseNumber(option, t)
+		if value == nil then
+			if ui then ui.value(not typing) end
+			return false
+		end
+		text = numberText(option, value)
+	else
+		value = boxCleanText(option, raw)
+		if option.trim then value = trimStr(value) end
+		text = value
+	end
+	local ok, msg = boxValidate(option, value, text)
+	option._invalid = not ok
+	option._msg = (not ok) and msg or nil
+	if not ok then
+		if ui then ui.error() end
+		return false
+	end
+	local changed = value ~= option.value
+	option.value = value
+	library.flags[option.flag] = value
+	if ui then
+		ui.error()
+		ui.value(not typing)
+	end
+	if not silent then
+		if user or changed then
+			safeCall("callback", option.callback, value, enter and true or false)
+		end
+		if changed then fireListeners(option, value) end
+		if enter then fireEvent(option, "submit", value) end
+	end
+	return true
+end
+
+local function boxApi(option)
+	function option:SetValue(v, silent)
+		if self.destroyed then return end
+		boxCommit(self, v, false, silent, false, false)
+	end
+	function option:GetValue() return self.value end
+	function option:GetInput()
+		if self._ui then return self._ui.input() end
+		return self.numeric and numberText(self, self.value) or tostring(self.value)
+	end
+	function option:SetDefault(v) self.default = v end
+	function option:GetDefault()
+		if self.default ~= nil then return self.default end
+		return self._initial
+	end
+	function option:SetEditable(state) self:SetReadOnly(not state) end
+	function option:Reset(silent)
+		local d = self.default
+		if d == nil then d = self._initial end
+		self:SetValue(d, silent)
+	end
+	function option:Clear(silent)
+		if self.numeric then self:Reset(silent) else self:SetValue("", silent) end
+	end
+	function option:Fire()
+		if self.destroyed then return end
+		safeCall("callback", self.callback, self.value, false)
+		fireListeners(self, self.value)
+	end
+
+	local function refresh(self)
+		if self._ui then self._ui.refresh() end
+	end
+	function option:SetText(text)
+		self.text = tostring(text == nil and "" or text)
+		refresh(self)
+	end
+	function option:GetText() return self.text end
+	function option:SetPlaceholder(text)
+		self.placeholder = text
+		refresh(self)
+	end
+	function option:SetDescription(text)
+		self.description = text
+		if self._ui then self._ui.error() end
+	end
+	function option:SetIcon(icon)
+		self.icon = icon
+		if self._ui then self._ui.icon() end
+	end
+	function option:SetTooltip(text) self.tooltip = text end
+	function option:SetCallback(fn)
+		if typeof(fn) == "function" then self.callback = fn end
+	end
+	function option:SetPrefix(s) self.prefix = s; refresh(self) end
+	function option:SetSuffix(s) self.suffix = s; refresh(self) end
+	function option:SetMaxLength(n)
+		self.maxLength = tonumber(n)
+		if self.maxLength and not self.numeric then
+			self:SetValue(self.value, true)
+		end
+		refresh(self)
+	end
+	function option:SetRange(min, max)
+		self.min, self.max = tonumber(min), tonumber(max)
+		if self.numeric then self:SetValue(self.value) end
+		refresh(self)
+	end
+	function option:SetStep(step)
+		self.step = tonumber(step)
+		boxMeta(self)
+		refresh(self)
+	end
+	function option:SetDecimals(n)
+		self.decimals = tonumber(n)
+		boxMeta(self)
+		if self.numeric then self:SetValue(self.value, true) end
+		refresh(self)
+	end
+	function option:SetPassword(state)
+		self.password = state and true or false
+		if self._ui then self._ui.password() end
+	end
+	function option:SetLive(state) self.live = state and true or false end
+	function option:SetFilter(f) self.filter = f end
+	function option:SetValidator(fn, errorText)
+		self.validate = fn
+		if errorText ~= nil then self.errorText = errorText end
+	end
+	function option:SetPattern(p, errorText)
+		self.pattern = p
+		if errorText ~= nil then self.errorText = errorText end
+	end
+	function option:SetSuggestions(list)
+		self.suggestions = list
+		if self._ui then self._ui.suggest() end
+	end
+	function option:SetError(msg)
+		self._manualError = (msg ~= nil and msg ~= false and msg ~= "") and tostring(msg) or nil
+		if self._ui then self._ui.error() end
+	end
+	function option:ClearError()
+		self._manualError, self._msg, self._invalid = nil, nil, false
+		if self._ui then self._ui.error() end
+	end
+	function option:IsValid() return not self._invalid and self._manualError == nil end
+	function option:Validate()
+		local text = self.numeric and numberText(self, self.value) or tostring(self.value)
+		local ok, msg = boxValidate(self, self.value, text)
+		self._invalid, self._msg = not ok, (not ok) and msg or nil
+		if self._ui then self._ui.error() end
+		return ok
+	end
+	function option:SetReadOnly(state)
+		if self.destroyed then return end
+		self.readonly = state and true or false
+		if self._ui then self._ui.readonly() end
+	end
+	function option:IsReadOnly() return self.readonly == true end
+	function option:SetDisabled(state)
+		if self.destroyed then return end
+		self.disabled = state and true or false
+		if self._ui then self._ui.disabled(self.disabled) end
+	end
+	function option:IsDisabled() return self.disabled == true end
+	function option:SetVisible(state)
+		if self.destroyed then return end
+		self.visible = state ~= false
+		if self._ui then self._ui.visible() end
+	end
+	function option:IsVisible() return self.visible ~= false end
+	function option:Focus()
+		if self._ui then self._ui.focus() end
+	end
+	function option:Blur()
+		if self._ui then self._ui.blur() end
+	end
+	function option:IsFocused() return self._ui ~= nil and self._ui.focused() end
+	function option:Copy()
+		return clipboardSet(self:GetInput())
+	end
+	function option:Paste()
+		local t = clipboardGet()
+		if not t then return false end
+		self:SetValue(t)
+		return true
+	end
+	function option:GetTextBox() return self.TextBox end
+	function option:Destroy()
+		if self.destroyed then return end
+		self.destroyed = true
+		library.flags[self.flag] = nil
+		if self._ui then self._ui.destroy() end
+	end
+	function option:OnChanged(fn) return addListener(self, fn) end
+	function option:OnSubmit(fn) return addEvent(self, "submit", fn) end
+	function option:OnFocus(fn) return addEvent(self, "focus", fn) end
+	function option:OnBlur(fn) return addEvent(self, "blur", fn) end
+	function option:OnInput(fn) return addEvent(self, "input", fn) end
+	setmetatable(option, {__newindex = function(t, i, v)
+		if i == "Text" then
+			option:SetText(v)
+		else
+			rawset(t, i, v)
+		end
+	end})
+end
+
+--============================== BOX: GIAO DIỆN ==============================
+--Phím cho ô đang focus (Lên / Xuống / Tab / Esc): một kết nối dùng chung
+local boxKeys = {}
+local function ensureBoxKeys()
+	if boxKeys.hooked then return end
+	boxKeys.hooked = true
+	bind(inputService.InputBegan, function(input)
+		local a = boxKeys.active
+		if a and input.UserInputType == Enum.UserInputType.Keyboard then
+			a(input.KeyCode)
+		end
+	end)
+end
+
 local function createBox(option, parent)
-	local hoverV, focusV = 0, 0
-	local focused = false
+	local disabled = option.disabled == true or option.Disabled == true
+	option.disabled = disabled
+	option.visible = option.visible ~= false and option.Visible ~= false
+	option.readonly = option.readonly == true or option.readOnly == true
+	local multiline = option.multiline == true
+	local LINE_H = 16
+	local minLines = math.max(1, math.floor(tonumber(option.minLines) or tonumber(option.lines) or 3))
+	local maxLines = math.max(minLines, math.floor(tonumber(option.maxLines) or 8))
+	local areaLines = minLines
+	local hoverV, focusV, disV, errV, msgV = 0, 0, 0, 0, 0
+	local focused, busy, touched = false, false, false
+	local masked = option.password == true
+	local msgH, H = 0, FIELD_H
+	local liveToken = 0
+	local lastHasText = tostring(option.value) ~= ""
+	local acts = {}
+	local paint, layout, applyHeight, refreshMessage, refreshCounter, refreshMask
+	local paintActs, buildAct, getAct, stepBy, updateSuggest, closeSuggest, onKey
+
+	local root = library:Create("Frame", {
+		Name = "Box",
+		LayoutOrder = option.position,
+		Size = UDim2.new(1, 0, 0, FIELD_H),
+		BackgroundTransparency = 1,
+		Visible = option.visible,
+		Parent = parent.content
+	})
+	option.Instance = root
 
 	local main = library:Create("TextButton", {
-		LayoutOrder = option.position,
+		Name = "Field",
 		Size = UDim2.new(1, 0, 0, FIELD_H),
 		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = theme.FillAlpha,
-		Parent = parent.content
+		Parent = root
 	})
 	corner(main, 8)
 	local line = stroke(main, theme.Fill, 1, theme.LineAlpha)
 
-	local icon, shift = rowIcon(option, main, 12, 0.5, 0)
+	--vạch nhấn chân ô: nở ra từ giữa khi focus / có lỗi
+	local underBox = library:Create("Frame", {
+		Position = UDim2.new(0, 10, 1, -2),
+		Size = UDim2.new(1, -20, 0, 2),
+		BackgroundTransparency = 1,
+		Parent = main
+	})
+	local under = library:Create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		Size = UDim2.new(0, 0, 1, 0),
+		BackgroundColor3 = theme.Accent,
+		Parent = underBox
+	})
+	corner(under, 1)
+
+	local icon, shift = rowIcon(option, main, 12, 0, 0)
 	local caption = library:Create("TextLabel", {
-		Position = UDim2.new(0, 12 + shift, 0, 8),
-		Size = UDim2.new(1, -24 - shift, 0, 13),
+		Name = "Caption",
+		Position = UDim2.new(0, 12, 0, 8),
+		Size = UDim2.new(1, -24, 0, 13),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 11,
@@ -4555,393 +5350,2101 @@ local function createBox(option, parent)
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		Parent = main
 	})
-	onTheme(function() caption.TextColor3 = theme.SubText end)
+	local counter = library:Create("TextLabel", {
+		Name = "Counter",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -12, 0, 8),
+		Size = UDim2.new(0, 40, 0, 13),
+		BackgroundTransparency = 1,
+		Text = "",
+		TextSize = 10,
+		TextColor3 = theme.Muted,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Visible = false,
+		Parent = main
+	})
+	local prefixLbl = library:Create("TextLabel", {
+		BackgroundTransparency = 1,
+		Text = "",
+		TextSize = 13,
+		Font = Enum.Font.GothamSemibold,
+		TextColor3 = theme.SubText,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Visible = false,
+		Parent = main
+	})
+	local suffixLbl = library:Create("TextLabel", {
+		BackgroundTransparency = 1,
+		Text = "",
+		TextSize = 13,
+		Font = Enum.Font.GothamSemibold,
+		TextColor3 = theme.SubText,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Visible = false,
+		Parent = main
+	})
 
 	local inputvalue = library:Create("TextBox", {
-		Position = UDim2.new(0, 12 + shift, 0, 23),
-		Size = UDim2.new(1, -24 - shift, 0, 18),
+		Name = "Input",
+		Position = UDim2.new(0, 12, 0, 23),
+		Size = UDim2.new(1, -24, 0, 18),
 		BackgroundTransparency = 1,
-		Text = option.value,
-		PlaceholderText = option.placeholder or "",
+		Text = option.numeric and numberText(option, option.value) or tostring(option.value),
+		PlaceholderText = tostring(option.placeholder or ""),
 		PlaceholderColor3 = theme.Muted,
 		TextSize = 13,
 		Font = Enum.Font.GothamSemibold,
 		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = multiline and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center,
+		TextWrapped = multiline,
+		MultiLine = multiline,
 		ClearTextOnFocus = false,
 		ClipsDescendants = true,
 		Parent = main
 	})
+	option.TextBox = inputvalue
 
-	local function paint()
-		main.BackgroundTransparency = c01(mix(theme.FillAlpha, theme.FillHover, hoverV))
-		line.Color = theme.Fill:Lerp(theme.Accent, c01(focusV))
-		line.Transparency = c01(mix(mix(theme.LineAlpha, theme.LineHover, hoverV), 0, c01(focusV)))
-		paintIcon(icon, theme.SubText:Lerp(theme.Text, c01(math.max(hoverV, focusV))))
+	--lớp chữ che (mật khẩu): ô thật để trong suốt, dùng font đơn cách để con trỏ khớp với chấm
+	local overlay = library:Create("TextLabel", {
+		Name = "Mask",
+		BackgroundTransparency = 1,
+		Text = "",
+		TextSize = 13,
+		Font = Enum.Font.Code,
+		TextColor3 = theme.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ClipsDescendants = true,
+		Visible = false,
+		Parent = main
+	})
+
+	--dòng mô tả / lỗi bên dưới
+	local msg = library:Create("TextLabel", {
+		Name = "Message",
+		BackgroundTransparency = 1,
+		Text = "",
+		TextSize = 11,
+		TextColor3 = theme.SubText,
+		TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		TextTransparency = 1,
+		Parent = root
+	})
+
+	--============ nút hành động bên phải ô nhập ============
+	paintActs = function()
+		for _, c in next, acts do
+			local col = c.tint or (c.hover and theme.Text or theme.SubText)
+			if c.dim then col = theme.Muted end
+			c.btn.BackgroundTransparency = (c.hover and not c.dim) and 0.88 or 1
+			if c.g then c.g.paint(col) end
+			if c.t then c.t.TextColor3 = col end
+		end
+	end
+
+	buildAct = function(c)
+		if c.g then c.g.destroy(); c.g = nil end
+		if c.t then c.t:Destroy(); c.t = nil end
+		local kind = c.kind
+		if kind == "plus" or kind == "minus" or kind == "clear" then
+			local gl = kind == "clear" and "x" or kind
+			c.g = glyph(c.btn, {"lucide:" .. gl}, gl, 12, theme.SubText)
+			c.width = 22
+		else
+			local names, fb
+			if kind == "eye" then
+				names = masked and {"lucide:eye"} or {"lucide:eye-off"}
+				fb = masked and "SHOW" or "HIDE"
+			elseif kind == "copy" then
+				names, fb = {"lucide:copy"}, "COPY"
+			else
+				names, fb = {"lucide:clipboard-paste", "lucide:clipboard"}, "PASTE"
+			end
+			local ic = createIcon(c.btn, names, 14, theme.SubText)
+			if ic then
+				c.g = {
+					paint = function(col) paintIcon(ic, col) end,
+					destroy = function() ic.holder:Destroy() end,
+				}
+				c.width = 22
+			else
+				c.t = library:Create("TextLabel", {
+					Size = UDim2.new(1, 0, 1, 0),
+					BackgroundTransparency = 1,
+					Text = fb,
+					TextSize = 10,
+					Font = Enum.Font.GothamBold,
+					TextColor3 = theme.SubText,
+					Parent = c.btn
+				})
+				c.width = math.max(22, measureText(fb, 10, Enum.Font.GothamBold) + 12)
+			end
+		end
+		c.btn.Size = UDim2.new(0, c.width, 0, 22)
+		paintActs()
+	end
+
+	local function flash(c)
+		if not c then return end
+		c.tint = SUCCESS
+		paintActs()
+		task.delay(1.1, function()
+			c.tint = nil
+			if not option.destroyed then paintActs() end
+		end)
+	end
+
+	local function actClick(kind)
+		if disabled then return end
+		if kind == "plus" then
+			stepBy(1)
+		elseif kind == "minus" then
+			stepBy(-1)
+		elseif kind == "clear" then
+			inputvalue.Text = ""
+			boxCommit(option, "", false, false, true, false)
+			pcall(function() inputvalue:CaptureFocus() end)
+		elseif kind == "eye" then
+			masked = not masked
+			refreshMask()
+			if acts.eye then buildAct(acts.eye) end
+			layout()
+		elseif kind == "copy" then
+			if clipboardSet(inputvalue.Text) then flash(acts.copy) end
+		elseif kind == "paste" then
+			local t = clipboardGet()
+			if t and not option.readonly then
+				inputvalue.Text = t
+				boxCommit(option, inputvalue.Text, false, false, true, false)
+				flash(acts.paste)
+			end
+		end
+	end
+
+	getAct = function(kind)
+		local c = acts[kind]
+		if c then return c end
+		c = {kind = kind, width = 22, hover = false}
+		c.btn = library:Create("TextButton", {
+			Name = "Act_" .. kind,
+			AnchorPoint = Vector2.new(1, 0.5),
+			Size = UDim2.new(0, 22, 0, 22),
+			BackgroundColor3 = theme.Fill,
+			BackgroundTransparency = 1,
+			Visible = false,
+			Parent = main
+		})
+		corner(c.btn, 6)
+		acts[kind] = c
+		buildAct(c)
+		interact(c.btn, function(h)
+			c.hover = h
+			paintActs()
+		end)
+		c.btn.Activated:Connect(function() actClick(kind) end)
+		return c
+	end
+
+	local function refreshSteppers()
+		if not option.numeric then return end
+		if acts.plus then acts.plus.dim = tonumber(option.max) ~= nil and option.value >= tonumber(option.max) end
+		if acts.minus then acts.minus.dim = tonumber(option.min) ~= nil and option.value <= tonumber(option.min) end
+		paintActs()
+	end
+
+	--============ bố cục ============
+	applyHeight = function()
+		main.Size = UDim2.new(1, 0, 0, H)
+		root.Size = UDim2.new(1, 0, 0, H + math.floor(msgV * (msgH + 5) + 0.5))
+		msg.Position = UDim2.new(0, 4, 0, H + 4)
+		msg.Size = UDim2.new(1, -8, 0, msgH)
+		msg.TextTransparency = c01(1 - msgV)
+	end
+
+	layout = function()
+		local hasCap = option.text ~= ""
+		local H0 = hasCap and FIELD_H or (TOUCH and 42 or 36)
+		local valueY = hasCap and 23 or math.floor((H0 - 18) / 2)
+		local areaH = 18
+		if multiline then
+			valueY = hasCap and 23 or 10
+			areaH = areaLines * LINE_H + 2
+			H = valueY + areaH + 9
+		else
+			H = H0
+		end
+		local centerY = valueY + 9
+
+		--nút bên phải (từ phải sang trái): + - xoá, hiện / ẩn, sao chép, dán
+		local kinds = {}
+		if option.numeric and option.buttons ~= false and not option.readonly then
+			kinds[#kinds + 1] = "plus"
+			kinds[#kinds + 1] = "minus"
+		end
+		if option.clearable ~= false and inputvalue.Text ~= "" and not option.numeric and not option.readonly and not disabled then
+			kinds[#kinds + 1] = "clear"
+		end
+		if option.password then kinds[#kinds + 1] = "eye" end
+		if option.copyable then kinds[#kinds + 1] = "copy" end
+		if option.pasteable and canPaste() and not option.readonly and not disabled then kinds[#kinds + 1] = "paste" end
+		local used, x = {}, 8
+		for _, k in ipairs(kinds) do
+			local c = getAct(k)
+			used[k] = true
+			c.btn.Visible = true
+			c.btn.Position = UDim2.new(1, -x, 0, centerY)
+			x = x + c.width + 2
+		end
+		for k, c in next, acts do
+			if not used[k] then c.btn.Visible = false end
+		end
+		local rightW = #kinds > 0 and (x + 2) or 12
+
+		--tiền tố / hậu tố
+		local prefix, suffix = tostring(option.prefix or ""), tostring(option.suffix or "")
+		local prefixW = prefix ~= "" and (measureText(prefix, 13, Enum.Font.GothamSemibold) + 6) or 0
+		local suffixW = suffix ~= "" and (measureText(suffix, 13, Enum.Font.GothamSemibold) + 6) or 0
+		prefixLbl.Text, suffixLbl.Text = prefix, suffix
+		prefixLbl.Visible, suffixLbl.Visible = prefix ~= "", suffix ~= ""
+		local x0 = 12 + shift
+		prefixLbl.Position = UDim2.new(0, x0, 0, valueY)
+		prefixLbl.Size = UDim2.new(0, prefixW, 0, 18)
+		suffixLbl.Position = UDim2.new(1, -(rightW + suffixW), 0, valueY)
+		suffixLbl.Size = UDim2.new(0, suffixW, 0, 18)
+		local ix = x0 + prefixW
+		inputvalue.Position = UDim2.new(0, ix, 0, valueY)
+		inputvalue.Size = UDim2.new(1, -(ix + suffixW + rightW), 0, areaH)
+		overlay.Position, overlay.Size = inputvalue.Position, inputvalue.Size
+
+		--nhãn + bộ đếm
+		caption.Visible = hasCap
+		caption.Text = option.text
+		local ml = tonumber(option.maxLength)
+		local showCounter = hasCap and ml ~= nil and ml > 0 and option.counter ~= false
+		local counterW = 0
+		if showCounter then
+			local digits = tostring(math.floor(ml))
+			counterW = measureText(digits .. "/" .. digits, 10) + 4
+		end
+		counter.Size = UDim2.new(0, counterW, 0, 13)
+		caption.Position = UDim2.new(0, 12 + shift, 0, 8)
+		caption.Size = UDim2.new(1, -(24 + shift + counterW), 0, 13)
+
+		if icon then
+			icon.holder.Position = UDim2.new(0, 12, 0, multiline and centerY or math.floor(H / 2))
+		end
+		refreshCounter()
+		applyHeight()
+	end
+
+	refreshCounter = function()
+		local ml = tonumber(option.maxLength)
+		local show = option.text ~= "" and ml ~= nil and ml > 0 and option.counter ~= false
+		counter.Visible = show
+		if show then
+			local n = ulen(inputvalue.Text)
+			counter.Text = n .. "/" .. math.floor(ml)
+			counter.TextColor3 = n >= ml and DANGER or (focused and theme.SubText or theme.Muted)
+		end
+	end
+
+	refreshMask = function()
+		local on = masked and option.password
+		inputvalue.Font = on and Enum.Font.Code or Enum.Font.GothamSemibold
+		local n = ulen(inputvalue.Text)
+		overlay.Visible = on and n > 0
+		overlay.Text = on and string.rep(tostring(option.maskChar or "•"), n) or ""
+		overlay.TextXAlignment = (on and inputvalue.TextBounds.X > inputvalue.AbsoluteSize.X)
+			and Enum.TextXAlignment.Right or Enum.TextXAlignment.Left
+		if paint then paint() end
+	end
+
+	local function currentMessage()
+		local m = option._manualError or option._msg
+		if m and m ~= "" then return tostring(m), true end
+		local d = option.description
+		if d and d ~= "" then return tostring(d), false end
+		return nil, false
+	end
+
+	local errM, msgM
+	refreshMessage = function(instant)
+		local m, isErr = currentMessage()
+		if m then
+			msg.Text = m
+			msg.TextColor3 = isErr and DANGER or theme.SubText
+			local w = main.AbsoluteSize.X / library.uiScale - 8
+			if w < 60 then w = WIDTH - 24 end
+			msgH = math.ceil(textService:GetTextSize(m, 11, Enum.Font.GothamMedium, Vector2.new(w, 1000)).Y)
+		end
+		if errM then errM:Goal(isErr and 1 or 0) end
+		if msgM then msgM:Goal(m and 1 or 0) end
+		if instant and errM and msgM then
+			errM:Snap(isErr and 1 or 0)
+			msgM:Snap(m and 1 or 0)
+		end
+	end
+
+	--============ vẽ ============
+	paint = function()
+		local dis = disV
+		local f = c01(focusV)
+		local active = c01(math.max(hoverV, f))
+		local e = c01(errV)
+		main.BackgroundTransparency = fade(c01(mix(theme.FillAlpha, theme.FillHover, math.max(hoverV, f * 0.7))), dis)
+		line.Color = theme.Fill:Lerp(theme.Accent, f):Lerp(DANGER, e)
+		line.Transparency = fade(c01(mix(mix(theme.LineAlpha, theme.LineHover, hoverV), 0, math.max(f, e))), dis)
+		under.BackgroundColor3 = theme.Accent:Lerp(DANGER, e)
+		under.Size = UDim2.new(c01(math.max(f, e)), 0, 1, 0)
+		caption.TextColor3 = theme.SubText:Lerp(theme.Text, f):Lerp(DANGER, e * 0.85)
+		caption.TextTransparency = 0.55 * dis
+		local hasPlain = not (masked and option.password and inputvalue.Text ~= "")
+		inputvalue.TextColor3 = theme.Text
+		inputvalue.TextTransparency = hasPlain and 0.55 * dis or 1
+		inputvalue.PlaceholderColor3 = theme.Muted
+		overlay.TextColor3 = theme.Text
+		overlay.TextTransparency = 0.55 * dis
+		prefixLbl.TextColor3 = theme.SubText
+		suffixLbl.TextColor3 = theme.SubText
+		prefixLbl.TextTransparency = 0.55 * dis
+		suffixLbl.TextTransparency = 0.55 * dis
+		paintIcon(icon, theme.SubText:Lerp(theme.Text, active))
+		setIconTransparency(icon, 0.55 * dis)
 	end
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
 	local focusM = motor(0, function(v) focusV = v; paint() end, 22, 1)
+	local disM = motor(disabled and 1 or 0, function(v) disV = v; paint() end, 20, 1)
+	errM = motor(0, function(v) errV = v; paint() end, 20, 1)
+	msgM = motor(0, function(v) msgV = v; applyHeight() end, 20, 1)
 
-	interact(main, function(h)
-		hoverM:Goal(h and 1 or 0)
+	local function applyEditable()
+		local editable = not (option.readonly or disabled)
+		inputvalue.TextEditable = editable
+		pcall(function() inputvalue.Interactable = not disabled end)
+	end
+
+	--============ gợi ý (autocomplete) ============
+	local sg = {opt = {}, rows = {}, shown = {}, cursor = nil, picked = false, h = 40}
+
+	local function paintRows()
+		for i, r in ipairs(sg.rows) do
+			local on = sg.cursor == i
+			r.btn.BackgroundTransparency = on and 0.86 or 1
+			r.label.TextColor3 = on and theme.Text or theme.Dim
+		end
+	end
+
+	closeSuggest = function()
+		sg.cursor = nil
+		if sg.opt.open then sg.opt:Close() end
+	end
+
+	local function acceptSuggest(name, submit)
+		sg.picked = true
+		closeSuggest()
+		inputvalue.Text = name
+		pcall(function() inputvalue.CursorPosition = #inputvalue.Text + 1 end)
+		if submit then
+			boxCommit(option, inputvalue.Text, true, false, true, false)
+			if option.clearOnSubmit then option:SetValue("", true) end
+			pcall(function() inputvalue:ReleaseFocus() end)
+		end
+		task.delay(0.25, function() sg.picked = false end)
+	end
+
+	local function ensureSuggestPopup()
+		if sg.wrapper then return end
+		local wrapper, body, scale = createPopup(WIDTH - 16, 60)
+		sg.wrapper, sg.body = wrapper, body
+		library:Create("UIListLayout", {
+			Padding = UDim.new(0, 2),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Parent = body
+		})
+		padding(body, 4, 4, 4, 4)
+		setupPopup(sg.opt, main, wrapper, scale, function()
+			sg.picked = false
+			local w = math.max(80, main.AbsoluteSize.X / library.uiScale)
+			wrapper.Size = UDim2.new(0, w, 0, sg.h)
+			return w, sg.h, 0
+		end, nil)
+	end
+
+	local function suggestList(text)
+		local src = option.suggestions
+		local max = math.max(1, math.floor(tonumber(option.suggestMax) or 5))
+		local out = {}
+		local q = string.lower(text)
+		if typeof(src) == "function" then
+			local ok, r = pcall(src, text)
+			if ok and type(r) == "table" then
+				for _, s in ipairs(r) do
+					out[#out + 1] = tostring(s)
+					if #out >= max then break end
+				end
+			end
+			return out
+		end
+		if type(src) ~= "table" then return out end
+		if q == "" and not option.suggestOnEmpty then return out end
+		local pre, con = {}, {}
+		for _, s in ipairs(src) do
+			local name = tostring(s)
+			local low = string.lower(name)
+			if low ~= q then
+				if q == "" or string.sub(low, 1, #q) == q then
+					pre[#pre + 1] = name
+				elseif string.find(low, q, 1, true) then
+					con[#con + 1] = name
+				end
+			end
+		end
+		for _, name in ipairs(con) do pre[#pre + 1] = name end
+		for i = 1, math.min(#pre, max) do out[i] = pre[i] end
+		return out
+	end
+
+	updateSuggest = function()
+		if not option.suggestions or not focused or disabled or option.readonly or not library.root then
+			closeSuggest()
+			return
+		end
+		local text = inputvalue.Text
+		local items = suggestList(text)
+		if #items == 0 then
+			closeSuggest()
+			return
+		end
+		ensureSuggestPopup()
+		for _, r in ipairs(sg.rows) do r.btn:Destroy() end
+		sg.rows, sg.shown, sg.cursor = {}, items, nil
+		local q = string.lower(text)
+		for i, name in ipairs(items) do
+			local btn = library:Create("TextButton", {
+				LayoutOrder = i,
+				Size = UDim2.new(1, 0, 0, 26),
+				BackgroundColor3 = theme.Fill,
+				BackgroundTransparency = 1,
+				Parent = sg.body
+			})
+			corner(btn, 6)
+			local rich = xmlEscape(name)
+			if q ~= "" then
+				local s, e = string.find(string.lower(name), q, 1, true)
+				if s then
+					rich = xmlEscape(string.sub(name, 1, s - 1)) .. "<b>" .. xmlEscape(string.sub(name, s, e)) .. "</b>" .. xmlEscape(string.sub(name, e + 1))
+				end
+			end
+			local label = library:Create("TextLabel", {
+				Position = UDim2.new(0, 8, 0, 0),
+				Size = UDim2.new(1, -16, 1, 0),
+				BackgroundTransparency = 1,
+				RichText = true,
+				Text = rich,
+				TextSize = 12,
+				TextColor3 = theme.Dim,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Parent = btn
+			})
+			sg.rows[i] = {btn = btn, label = label}
+			btn.InputBegan:Connect(function(input)
+				if input.UserInputType == moveInput then
+					sg.cursor = i
+					paintRows()
+				elseif isPress(input) then
+					sg.picked = true
+				end
+			end)
+			btn.Activated:Connect(function()
+				acceptSuggest(name, option.suggestSubmit ~= false)
+			end)
+		end
+		sg.h = #items * 28 + 6
+		local w = math.max(80, main.AbsoluteSize.X / library.uiScale)
+		if sg.opt.open then
+			local x, y = popupPosition(main, w, sg.h, 0)
+			sg.wrapper.Size = UDim2.new(0, w, 0, sg.h)
+			sg.wrapper.Position = UDim2.fromOffset(x, y)
+		else
+			sg.opt:Open()
+		end
+		paintRows()
+	end
+
+	local function moveCursor(dir)
+		local n = #sg.shown
+		if n == 0 then return end
+		local i = sg.cursor
+		if not i then
+			i = dir > 0 and 1 or n
+		else
+			i = (i - 1 + dir) % n + 1
+		end
+		sg.cursor = i
+		paintRows()
+	end
+
+	--============ số: bước tăng / giảm ============
+	stepBy = function(dir)
+		if disabled or option.readonly or not option.numeric or option.destroyed then return end
+		local mult = (inputService:IsKeyDown(Enum.KeyCode.LeftShift) or inputService:IsKeyDown(Enum.KeyCode.RightShift)) and 10 or 1
+		local step = tonumber(option.step) or 1
+		local base = boxParseNumber(option, inputvalue.Text) or option.value
+		boxCommit(option, base + dir * step * mult, false, false, true, false)
+	end
+
+	onKey = function(code)
+		if code == Enum.KeyCode.Up or code == Enum.KeyCode.Down then
+			local dir = code == Enum.KeyCode.Down and 1 or -1
+			if sg.opt.open and #sg.shown > 0 then
+				moveCursor(dir)
+			elseif option.numeric then
+				stepBy(-dir)
+			end
+		elseif code == Enum.KeyCode.Tab and sg.opt.open then
+			local name = sg.shown[sg.cursor or 1]
+			if name then acceptSuggest(name, false) end
+		elseif code == Enum.KeyCode.Escape and sg.opt.open then
+			closeSuggest()
+		end
+	end
+
+	--============ ô nhập ============
+	local function setInputText(t)
+		if inputvalue.Text == t then return end
+		busy = true
+		inputvalue.Text = t
+		busy = false
+		refreshCounter()
+		refreshMask()
+		local hasText = t ~= ""
+		if hasText ~= lastHasText then
+			lastHasText = hasText
+			layout()
+		end
+	end
+
+	local function previewValidate(t)
+		if option.numeric then return end
+		local v = boxCleanText(option, t)
+		if option.trim then v = trimStr(v) end
+		local ok, m = boxValidate(option, v, v)
+		option._invalid, option._msg = not ok, (not ok) and m or nil
+		refreshMessage()
+	end
+
+	local function scheduleLive(t)
+		liveToken = liveToken + 1
+		local token = liveToken
+		task.delay(tonumber(option.liveDelay) or 0.15, function()
+			if token ~= liveToken or option.destroyed then return end
+			boxCommit(option, t, false, false, false, true)
+		end)
+	end
+
+	inputvalue:GetPropertyChangedSignal("Text"):Connect(function()
+		if busy then return end
+		local t = inputvalue.Text
+		local cleaned
+		if option.numeric then
+			cleaned = boxTypingNumeric(option, t)
+			local ml = tonumber(option.maxLength)
+			if ml and ml > 0 then cleaned = usub(cleaned, math.floor(ml)) end
+		else
+			cleaned = boxCleanText(option, t)
+		end
+		if cleaned ~= t then
+			busy = true
+			local cp = inputvalue.CursorPosition
+			inputvalue.Text = cleaned
+			if cp and cp > 0 then
+				pcall(function()
+					inputvalue.CursorPosition = math.max(1, math.min(#cleaned + 1, cp - (#t - #cleaned)))
+				end)
+			end
+			busy = false
+			t = cleaned
+		end
+		refreshCounter()
+		refreshMask()
+		local hasText = t ~= ""
+		if hasText ~= lastHasText then
+			lastHasText = hasText
+			layout()
+		end
+		fireEvent(option, "input", t)
+		if touched or option._invalid then previewValidate(t) end
+		if option.live then scheduleLive(t) end
+		updateSuggest()
 	end)
-	main.Activated:Connect(function()
-		if not focused then inputvalue:CaptureFocus() end
-	end)
-	attachTooltip(main, option)
+
+	if multiline then
+		inputvalue:GetPropertyChangedSignal("TextBounds"):Connect(function()
+			local lines = math.ceil(inputvalue.TextBounds.Y / LINE_H)
+			lines = math.max(minLines, math.min(maxLines, lines))
+			if lines ~= areaLines then
+				areaLines = lines
+				layout()
+			end
+		end)
+	end
 
 	inputvalue.Focused:Connect(function()
+		if disabled then
+			pcall(function() inputvalue:ReleaseFocus() end)
+			return
+		end
 		focused = true
+		sg.picked = false
 		focusM:Goal(1)
+		if option.clearOnFocus and not option.readonly then inputvalue.Text = "" end
+		if option.selectOnFocus then
+			pcall(function()
+				inputvalue.SelectionStart = 1
+				inputvalue.CursorPosition = #inputvalue.Text + 1
+			end)
+		end
+		ensureBoxKeys()
+		boxKeys.active = onKey
+		if option.numeric and not TOUCH then lockScroll(parent, true) end --lăn chuột để tăng / giảm, không cuộn window
+		refreshCounter()
+		fireEvent(option, "focus")
+		updateSuggest()
 	end)
 
 	inputvalue.FocusLost:Connect(function(enter)
 		focused = false
 		focusM:Goal(0)
-		option:SetValue(inputvalue.Text, enter)
+		if boxKeys.active == onKey then boxKeys.active = nil end
+		if option.numeric then lockScroll(parent, false) end
+		refreshCounter()
+		fireEvent(option, "blur", inputvalue.Text)
+		if option.destroyed then return end
+		touched = true
+		if multiline then enter = false end
+		local function finish()
+			if option.destroyed then return end
+			closeSuggest()
+			local ok = boxCommit(option, inputvalue.Text, enter, false, true, false)
+			if ok and enter and option.clearOnSubmit then
+				option:SetValue("", true)
+			end
+		end
+		if enter and sg.cursor and sg.shown[sg.cursor] then
+			inputvalue.Text = sg.shown[sg.cursor]
+			finish()
+		elseif sg.opt.open then
+			task.delay(0.1, function()
+				if not sg.picked then finish() end
+			end)
+		else
+			finish()
+		end
 	end)
 
-	function option:SetValue(value, enter)
-		library.flags[self.flag] = tostring(value)
-		self.value = tostring(value)
-		inputvalue.Text = self.value
-		self.callback(value, enter)
+	interact(main, function(h)
+		if disabled then h = false end
+		hoverM:Goal(h and 1 or 0)
+	end)
+	main.Activated:Connect(function()
+		if disabled or focused then return end
+		pcall(function() inputvalue:CaptureFocus() end)
+	end)
+	if option.numeric then
+		main.MouseWheelForward:Connect(function() if focused then stepBy(1) end end)
+		main.MouseWheelBackward:Connect(function() if focused then stepBy(-1) end end)
+	end
+	attachTooltip(main, option)
+	onTheme(function()
+		refreshMessage(true)
+		paintRows()
+	end)
+
+	option._ui = {
+		refresh = function()
+			inputvalue.PlaceholderText = tostring(option.placeholder or "")
+			layout()
+			refreshMask()
+			refreshMessage()
+			paint()
+		end,
+		value = function(force)
+			if focused and not force then return end
+			setInputText(option.numeric and numberText(option, option.value) or tostring(option.value))
+			refreshSteppers()
+		end,
+		input = function() return inputvalue.Text end,
+		error = function() refreshMessage() end,
+		icon = function()
+			if icon then icon.holder:Destroy() end
+			icon, shift = rowIcon(option, main, 12, 0, 0)
+			layout()
+			paint()
+		end,
+		password = function()
+			masked = option.password == true
+			if acts.eye then buildAct(acts.eye) end
+			layout()
+			refreshMask()
+		end,
+		suggest = function()
+			if option.suggestions then updateSuggest() else closeSuggest() end
+		end,
+		readonly = function()
+			applyEditable()
+			layout()
+		end,
+		disabled = function(state)
+			disabled = state
+			disM:Goal(state and 1 or 0)
+			applyEditable()
+			if state then
+				hoverM:Goal(0)
+				closeSuggest()
+				pcall(function() inputvalue:ReleaseFocus() end)
+			end
+			layout()
+		end,
+		visible = function()
+			root.Visible = option.visible
+			if not option.visible then
+				hideTip()
+				closeSuggest()
+			end
+		end,
+		focus = function()
+			if not disabled then pcall(function() inputvalue:CaptureFocus() end) end
+		end,
+		blur = function()
+			pcall(function() inputvalue:ReleaseFocus() end)
+		end,
+		focused = function() return focused end,
+		destroy = function()
+			liveToken = liveToken + 1
+			if option.numeric then lockScroll(parent, false) end
+			if boxKeys.active == onKey then boxKeys.active = nil end
+			closeSuggest()
+			if sg.wrapper then sg.wrapper:Destroy() end
+			hideTip()
+			root:Destroy()
+		end,
+	}
+
+	applyEditable()
+	layout()
+	refreshMask()
+	refreshMessage(true)
+	refreshSteppers()
+	paint()
+end
+
+--============================== COLOR: DỮ LIỆU + API ==============================
+--AddColor({
+--  text, icon, color (Color3 | {r, g, b} | "#RRGGBB" | "#RRGGBBAA"), default (màu cho nút Reset), flag, callback(color [, alpha]), tooltip,
+--  alpha = true | số 0..1 (bật kênh trong suốt; callback nhận thêm alpha; flag "<flag>_alpha"), transparency (kiểu 0 = đặc),
+--  live = false (chỉ áp dụng khi bấm Apply; mặc định áp dụng ngay khi kéo),
+--  palette = {Color3, "#hex", ...} | false (bảng màu có sẵn), mode = "HEX" | "RGB" | "HSV" (tab nhập mặc định),
+--  rainbow = true (bật cầu vồng ngay), rainbowSpeed (giây / vòng, mặc định 5), rainbowRate (lần cập nhật / giây, mặc định 30),
+--  showHex = true (hiện mã hex cạnh ô màu), disabled, visible, labels = {...}
+--})
+--Màu gần đây dùng chung cho mọi bảng chọn màu; Undo nhớ 30 bước.
+local COLOR_PRESETS = {
+	"#FF4D4D", "#FF8A3D", "#FFC83D", "#C6E04A", "#4ADE80", "#2DD4BF", "#38BDF8", "#6366F1", "#A855F7", "#F472B6",
+	"#FFFFFF", "#D4D4D8", "#A1A1AA", "#71717A", "#3F3F46", "#18181B", "#000000", "#991B1B", "#166534", "#1D4ED8",
+}
+
+local recentColors = {}
+local colorPopups = {} --các bảng chọn màu đang tồn tại (để làm mới hàng "gần đây")
+local rainbowActive, rainbowHub = {}, {}
+
+local function pushRecent(c)
+	for i = #recentColors, 1, -1 do
+		if sameColor(recentColors[i], c) then table.remove(recentColors, i) end
+	end
+	table.insert(recentColors, 1, c)
+	while #recentColors > 10 do table.remove(recentColors) end
+	for p in next, colorPopups do
+		pcall(p.refreshRecent)
 	end
 end
 
-local function createColorPickerWindow(option)
-	local svH = 120
-	local hueH = TOUCH and 20 or 14
-	local hueY = 10 + svH + 8
-	local previewY = hueY + hueH + 12
+local function colorSnapshot(option)
+	return {c = option.color, a = option.alpha, h = option._h, s = option._s, v = option._v}
+end
+
+local function colorPush(option, snap)
+	local hist = option._history
+	local last = hist[#hist]
+	if last and last.c == snap.c and last.a == snap.a then return end
+	hist[#hist + 1] = snap
+	if #hist > 30 then table.remove(hist, 1) end
+end
+
+--hsv = {h, s, v} (gợi ý, giữ nguyên hue khi màu xám); source: "popup" | "api" | "rainbow" | "undo"
+local function colorCommit(option, color, alpha, hsv, silent, source)
+	if option.destroyed then return false end
+	if not option.alphaEnabled then alpha = 1 end
+	alpha = c01(alpha == nil and option.alpha or alpha)
+	local h, s, v
+	if hsv then
+		h, s, v = hsv[1], hsv[2], hsv[3]
+	else
+		h, s, v = Color3.toHSV(color)
+		if v <= 0.0001 then
+			h, s = option._h, option._s
+		elseif s <= 0.0001 then
+			h = option._h
+		end
+	end
+	local oldColor, oldAlpha = option.color, option.alpha
+	option.color, option.alpha = color, alpha
+	option._h, option._s, option._v = h, s, v
+	local changed = color ~= oldColor or alpha ~= oldAlpha
+	library.flags[option.flag] = color
+	if option.alphaEnabled then
+		library.flags[option.flag .. "_alpha"] = alpha
+	end
+	if option._ui then option._ui.update(source) end
+	if not silent and changed then
+		if option.alphaEnabled then
+			safeCall("callback", option.callback, color, alpha)
+		else
+			safeCall("callback", option.callback, color)
+		end
+		fireListeners(option, color, alpha)
+	end
+	return changed
+end
+
+local function ensureRainbowHub()
+	if rainbowHub.hooked then return end
+	rainbowHub.hooked = true
+	bind(runService.Heartbeat, function()
+		if not next(rainbowActive) then return end
+		local now = os.clock()
+		for opt in next, rainbowActive do
+			if opt.destroyed then
+				rainbowActive[opt] = nil
+			else
+				local interval = 1 / math.clamp(tonumber(opt.rainbowRate) or 30, 1, 120)
+				if now - (opt._rbLast or 0) >= interval then
+					opt._rbLast = now
+					local speed = math.max(0.2, tonumber(opt.rainbowSpeed) or 5)
+					local h = (now / speed + (opt._rbPhase or 0)) % 1
+					colorCommit(opt, Color3.fromHSV(h, opt._s, opt._v), opt.alpha, {h, opt._s, opt._v}, false, "rainbow")
+				end
+			end
+		end
+	end)
+end
+
+local function colorInit(option)
+	local c, ca = toColor3(option.color or option.Color, nil)
+	if not c then c = Color3.new(1, 1, 1) end
+	local a, tr = option.alpha, option.transparency
+	option.alphaEnabled = (a ~= nil and a ~= false) or tr ~= nil
+	local av = ca or 1
+	if type(a) == "number" then
+		av = a
+	elseif type(tr) == "number" then
+		av = 1 - tr
+	end
+	option.color = c
+	option.alpha = option.alphaEnabled and c01(av) or 1
+	option._h, option._s, option._v = Color3.toHSV(c)
+	option._initialColor, option._initialAlpha = c, option.alpha
+	if option.default ~= nil then
+		local dc, da = toColor3(option.default, nil)
+		if dc then option._defaultColor, option._defaultAlpha = dc, da end
+	end
+	option._history = {}
+	option.live = option.live ~= false
+	option.rainbowSpeed = tonumber(option.rainbowSpeed) or 5
+	local mode = string.upper(tostring(option.mode or "HEX"))
+	option.mode = (mode == "RGB" or mode == "HSV") and mode or "HEX"
+	option.open = false
+end
+
+local function colorApi(option)
+	function option:SetColor(c, silent)
+		if self.destroyed then return end
+		local col, a = toColor3(c, nil)
+		if not col then return end
+		if self.rainbow then self:SetRainbow(false, nil, true) end
+		colorCommit(self, col, a or self.alpha, nil, silent, "api")
+	end
+	function option:GetColor() return self.color end
+	function option:SetValue(c, silent) self:SetColor(c, silent) end --cùng tên với các control khác
+	function option:GetValue() return self.color, self.alpha end
+	function option:GetDefault() return self._defaultColor or self._initialColor, self._defaultAlpha or self._initialAlpha end
+	--chuỗi "#RRGGBB[AA]" để lưu config bằng JSON; nạp lại bằng SetColor / SetHex
+	function option:Serialize()
+		return "#" .. hexOf(self.color, self.alphaEnabled and self.alpha or nil)
+	end
+	function option:SetAlpha(a, silent)
+		if self.destroyed or not self.alphaEnabled then return end
+		a = tonumber(a)
+		if not a then return end
+		colorCommit(self, self.color, a, {self._h, self._s, self._v}, silent, "api")
+	end
+	function option:GetAlpha() return self.alpha end
+	function option:GetTransparency() return 1 - self.alpha end
+	function option:SetHSV(h, s, v, silent)
+		if self.destroyed then return end
+		h, s, v = tonumber(h), tonumber(s), tonumber(v)
+		if not (h and s and v) then return end
+		if h > 1 then h = h / 360 end --cho phép nhập độ (0..360)
+		h = math.min(c01(h), 0.9999)
+		s, v = c01(s), c01(v)
+		if self.rainbow then self:SetRainbow(false, nil, true) end
+		colorCommit(self, Color3.fromHSV(h, s, v), self.alpha, {h, s, v}, silent, "api")
+	end
+	function option:GetHSV() return self._h, self._s, self._v end
+	function option:SetRGB(r, g, b, silent)
+		r, g, b = tonumber(r), tonumber(g), tonumber(b)
+		if not (r and g and b) then return end
+		self:SetColor(Color3.fromRGB(math.clamp(r, 0, 255), math.clamp(g, 0, 255), math.clamp(b, 0, 255)), silent)
+	end
+	function option:GetRGB() return rgb8(self.color) end
+	function option:SetHex(text, silent)
+		local c, a = parseHex(text)
+		if not c or self.destroyed then return false end
+		if self.rainbow then self:SetRainbow(false, nil, true) end
+		colorCommit(self, c, (a and self.alphaEnabled) and a or self.alpha, nil, silent, "api") --màu + alpha trong một lần
+		return true
+	end
+	function option:GetHex(withHash, withAlpha)
+		return (withHash and "#" or "") .. hexOf(self.color, withAlpha and self.alphaEnabled and self.alpha or nil)
+	end
+	function option:Copy()
+		return clipboardSet("#" .. hexOf(self.color, self.alphaEnabled and self.alpha or nil))
+	end
+	function option:SetDefault(c, a)
+		local col = toColor3(c, nil)
+		if col then self._defaultColor, self._defaultAlpha = col, a end
+	end
+	function option:Reset(silent)
+		if self.destroyed then return end
+		local c = self._defaultColor or self._initialColor
+		local a = self._defaultAlpha or self._initialAlpha
+		if self.rainbow then self:SetRainbow(false, nil, true) end
+		local snap = colorSnapshot(self)
+		if colorCommit(self, c, a, nil, silent, "api") then colorPush(self, snap) end
+	end
+	function option:Undo()
+		if self.destroyed then return false end
+		local hist = self._history
+		local snap = table.remove(hist)
+		while snap and snap.c == self.color and snap.a == self.alpha do
+			snap = table.remove(hist)
+		end
+		if not snap then return false end
+		if self.rainbow then self:SetRainbow(false, nil, true) end
+		colorCommit(self, snap.c, snap.a, {snap.h, snap.s, snap.v}, false, "undo")
+		return true
+	end
+	function option:CanUndo() return #self._history > 0 end
+	function option:ClearHistory()
+		self._history = {}
+		if self._ui then self._ui.update("api") end
+	end
+
+	--cầu vồng: hue chạy theo thời gian, S / V giữ nguyên (kéo S / V / alpha vẫn chỉnh được).
+	--Tắt cầu vồng thì trả về màu trước đó (restore = false hoặc option.rainbowRestore = false để giữ màu hiện tại).
+	function option:SetRainbow(state, speed, noRestore)
+		if self.destroyed then return end
+		if tonumber(speed) then self.rainbowSpeed = math.max(0.2, tonumber(speed)) end
+		state = state and true or false
+		if state == (self.rainbow == true) then return end
+		self.rainbow = state
+		if state then
+			self._rbBefore = colorSnapshot(self)
+			if self._s < 0.05 or self._v < 0.05 then self._s, self._v = 1, 1 end
+			self._rbPhase = self._h - os.clock() / math.max(0.2, tonumber(self.rainbowSpeed) or 5)
+			self._rbLast = 0
+			rainbowActive[self] = true
+			ensureRainbowHub()
+		else
+			rainbowActive[self] = nil
+			local before = self._rbBefore
+			self._rbBefore = nil
+			if before and not noRestore and self.rainbowRestore ~= false then
+				colorCommit(self, before.c, before.a, {before.h, before.s, before.v}, false, "api")
+			end
+		end
+		if self._ui then self._ui.rainbow() end
+	end
+	function option:IsRainbow() return self.rainbow == true end
+	function option:SetRainbowSpeed(seconds)
+		if tonumber(seconds) then
+			local old = math.max(0.2, tonumber(self.rainbowSpeed) or 5)
+			local new = math.max(0.2, tonumber(seconds))
+			if self.rainbow then --giữ nguyên hue hiện tại khi đổi tốc độ
+				self._rbPhase = self._h - os.clock() / new
+			end
+			self.rainbowSpeed = new
+		end
+	end
+
+	function option:SetAlphaEnabled(state)
+		if self.destroyed then return end
+		state = state and true or false
+		if state == self.alphaEnabled then return end
+		self.alphaEnabled = state
+		if not state then
+			self.alpha = 1
+			library.flags[self.flag .. "_alpha"] = nil
+		end
+		colorCommit(self, self.color, self.alpha, {self._h, self._s, self._v}, true, "api")
+		if self._ui then self._ui.alphaMode() end
+	end
+	function option:IsAlphaEnabled() return self.alphaEnabled == true end
+	function option:SetPalette(list)
+		self.palette = list
+		if self._ui then self._ui.palette() end
+	end
+	function option:SetLive(state)
+		self.live = state ~= false
+		if self._ui then self._ui.update("api") end
+	end
+	function option:SetShowHex(state)
+		self.showHex = state and true or false
+		if self._ui then self._ui.hex() end
+	end
+
+	function option:SetText(text)
+		self.text = tostring(text)
+		if self._ui then self._ui.text() end
+	end
+	function option:GetText() return self.text end
+	function option:SetIcon(icon)
+		self.icon = icon
+		if self._ui then self._ui.icon() end
+	end
+	function option:SetTooltip(text) self.tooltip = text end
+	function option:SetCallback(fn)
+		if typeof(fn) == "function" then self.callback = fn end
+	end
+	function option:Fire()
+		if self.destroyed then return end
+		if self.alphaEnabled then
+			safeCall("callback", self.callback, self.color, self.alpha)
+		else
+			safeCall("callback", self.callback, self.color)
+		end
+		fireListeners(self, self.color, self.alpha)
+	end
+	function option:SetDisabled(state)
+		if self.destroyed then return end
+		self.disabled = state and true or false
+		if self._ui then self._ui.disabled(self.disabled) end
+	end
+	function option:IsDisabled() return self.disabled == true end
+	function option:SetVisible(state)
+		if self.destroyed then return end
+		self.visible = state ~= false
+		if self._ui then self._ui.visible() end
+	end
+	function option:IsVisible() return self.visible ~= false end
+	function option:Open() end
+	function option:Close() end
+	function option:Toggle()
+		if self.open then self:Close() else self:Open() end
+	end
+	function option:IsOpen() return self.open == true end
+	function option:Destroy()
+		if self.destroyed then return end
+		if self.open then self:Close() end
+		self.destroyed = true
+		rainbowActive[self] = nil
+		library.flags[self.flag] = nil
+		library.flags[self.flag .. "_alpha"] = nil
+		if self._ui then self._ui.destroy() end
+	end
+	function option:OnChanged(fn) return addListener(self, fn) end
+	function option:OnRelease(fn) return addEvent(self, "release", fn) end
+	function option:OnOpen(fn) return addEvent(self, "open", fn) end
+	function option:OnClose(fn) return addEvent(self, "close", fn) end
+	setmetatable(option, {__newindex = function(t, i, v)
+		if i == "Text" then
+			option:SetText(v)
+		else
+			rawset(t, i, v)
+		end
+	end})
+end
+
+--============================== COLOR: BẢNG CHỌN MÀU ==============================
+local function createColorPopup(option, rowUi)
+	local W = WIDTH
+	local PADX = 10
+	local IW = W - PADX * 2
+	local wrapper, body, scale = createPopup(W, 300)
+	local cur = {h = option._h, s = option._s, v = option._v, a = option.alpha}
+	local mode = option.mode
+	local popup = {}
+	local fieldH = TOUCH and 32 or 28
 	local btnH = TOUCH and 32 or 28
-	local row1 = previewY + 40
-	local row2 = row1 + btnH + 6
-	local W, H = WIDTH, row2 + btnH + 10
-	local svW = W - 20
-	local wrapper, body, scale = createPopup(W, H)
+	local tabH = TOUCH and 26 or 22
+	local barH = TOUCH and 18 or 12
+	local K = TOUCH and 20 or 16
+	local hasAlpha = option.alphaEnabled
+	local totalH = 300
+	local fieldsY = 0
+	local userSet, dragSet, applyColor, commitFromCur, finishUser
 
-	local hue, sat, val = Color3.toHSV(option.color)
-	local currentColor = option.color
-	local previousColors = {option.color}
-	local originalColor = option.color
-	local rainbowEnabled, rainbowLoop
-	local editingHue, editingSV, activeInput
+	local function isLive()
+		return option.live ~= false or option.rainbow == true
+	end
 
-	--vùng chọn saturation / value
-	option.satval = library:Create("Frame", {
-		Position = UDim2.new(0, 10, 0, 10),
-		Size = UDim2.new(0, svW, 0, svH),
-		BackgroundColor3 = Color3.fromHSV(hue, 1, 1),
+	--============ vùng chọn saturation / value ============
+	local sv = library:Create("Frame", {
+		Name = "SV",
+		Position = UDim2.new(0, PADX, 0, PADX),
+		Size = UDim2.new(0, IW, 0, 108),
+		BackgroundColor3 = Color3.fromHSV(cur.h, 1, 1),
 		Parent = body
 	})
-	corner(option.satval, 7)
-
+	corner(sv, 8)
 	local white = library:Create("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundColor3 = Color3.new(1, 1, 1),
-		Parent = option.satval
+		Parent = sv
 	})
-	corner(white, 7)
+	corner(white, 8)
 	library:Create("UIGradient", {Transparency = NumberSequence.new(0, 1), Rotation = 0, Parent = white})
-
 	local black = library:Create("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundColor3 = Color3.new(0, 0, 0),
-		Parent = option.satval
+		Parent = sv
 	})
-	corner(black, 7)
+	corner(black, 8)
 	library:Create("UIGradient", {Transparency = NumberSequence.new(1, 0), Rotation = 90, Parent = black})
+	stroke(sv, theme.Fill, 1, 0.88)
 
-	option.satvalSlider = library:Create("Frame", {
+	local svShadow = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(sat, 0, 1 - val, 0),
-		Size = UDim2.new(0, TOUCH and 22 or 16, 0, TOUCH and 22 or 16),
+		Position = UDim2.new(cur.s, 0, 1 - cur.v, 0),
+		Size = UDim2.new(0, K + 6, 0, K + 6),
 		BackgroundColor3 = Color3.new(0, 0, 0),
 		BackgroundTransparency = 0.6,
-		Parent = option.satval
+		Parent = sv
 	})
-	corner(option.satvalSlider, 11)
-	local svDot = library:Create("Frame", {
+	library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = svShadow})
+	local svKnob = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 0, 0.5, 0),
-		Size = UDim2.new(0, 10, 0, 10),
-		BackgroundColor3 = currentColor,
-		Parent = option.satvalSlider
+		Position = UDim2.new(cur.s, 0, 1 - cur.v, 0),
+		Size = UDim2.new(0, K, 0, K),
+		BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v),
+		Parent = sv
 	})
-	corner(svDot, 5)
-	stroke(svDot, Color3.new(1, 1, 1), 2, 0)
+	library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = svKnob})
+	stroke(svKnob, Color3.new(1, 1, 1), 2.5, 0)
+	local knobM = motor(0, function(v)
+		local k = math.floor(K + 4 * c01(v) + 0.5)
+		svKnob.Size = UDim2.new(0, k, 0, k)
+		svShadow.Size = UDim2.new(0, k + 6, 0, k + 6)
+	end, 26, 0.8)
 
-	--thanh hue
-	option.hue = library:Create("Frame", {
-		Position = UDim2.new(0, 10, 0, hueY),
-		Size = UDim2.new(0, svW, 0, hueH),
+	--============ thanh hue ============
+	local hue = library:Create("Frame", {
+		Name = "Hue",
+		Size = UDim2.new(0, IW, 0, barH),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		Parent = body
 	})
-	corner(option.hue, 7)
+	corner(hue, barH / 2)
 	local keypoints = {}
 	for i = 0, 6 do
-		table.insert(keypoints, ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(i / 6 >= 1 and 0 or i / 6, 1, 1)))
+		keypoints[#keypoints + 1] = ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(i == 6 and 0 or i / 6, 1, 1))
 	end
-	library:Create("UIGradient", {Color = ColorSequence.new(keypoints), Parent = option.hue})
-
-	option.hueSlider = library:Create("Frame", {
+	library:Create("UIGradient", {Color = ColorSequence.new(keypoints), Parent = hue})
+	local hueKnob = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(hue, 0, 0.5, 0),
-		Size = UDim2.new(0, 8, 0, hueH + 6),
-		BackgroundColor3 = Color3.new(1, 1, 1),
-		Parent = option.hue
+		Position = UDim2.new(cur.h, 0, 0.5, 0),
+		Size = UDim2.new(0, barH + 6, 0, barH + 6),
+		BackgroundColor3 = Color3.fromHSV(cur.h, 1, 1),
+		Parent = hue
 	})
-	corner(option.hueSlider, 4)
-	stroke(option.hueSlider, Color3.new(0, 0, 0), 1, 0.5)
+	library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = hueKnob})
+	stroke(hueKnob, Color3.new(1, 1, 1), 2.5, 0)
 
-	--xem trước + hex
-	option.visualize2 = library:Create("Frame", {
-		Position = UDim2.new(0, 10, 0, previewY),
-		Size = UDim2.new(0, 30, 0, 30),
-		BackgroundColor3 = currentColor,
-		Parent = body
-	})
-	corner(option.visualize2, 7)
-	stroke(option.visualize2, theme.Fill, 1, 0.8)
+	--============ thanh alpha (nền caro) ============
+	local alphaBase, alphaFill, alphaKnob
+	if hasAlpha then
+		alphaBase = checker(body, IW, barH, 6, barH / 2, "ends")
+		alphaBase.Name = "Alpha"
+		alphaFill = library:Create("Frame", {
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v),
+			Parent = alphaBase
+		})
+		corner(alphaFill, barH / 2)
+		library:Create("UIGradient", {Transparency = NumberSequence.new(1, 0), Parent = alphaFill})
+		alphaKnob = library:Create("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(cur.a, 0, 0.5, 0),
+			Size = UDim2.new(0, barH + 6, 0, barH + 6),
+			BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v),
+			Parent = alphaBase
+		})
+		library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = alphaKnob})
+		stroke(alphaKnob, Color3.new(1, 1, 1), 2.5, 0)
+	end
 
-	local hexHolder = library:Create("Frame", {
-		Position = UDim2.new(0, 48, 0, previewY),
-		Size = UDim2.new(0, svW - 38, 0, 30),
+	--============ tab HEX / RGB / HSV ============
+	local tabs = library:Create("Frame", {
+		Size = UDim2.new(0, IW, 0, tabH),
 		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = theme.FillAlpha,
 		Parent = body
 	})
-	corner(hexHolder, 7)
-	local hexStroke = stroke(hexHolder, theme.Fill, 1, theme.LineAlpha)
+	corner(tabs, 7)
+	local tabStroke = stroke(tabs, theme.Fill, 1, theme.LineAlpha)
+	local tw = (IW - 4) / 3
+	local tabInd = library:Create("Frame", {
+		Position = UDim2.new(0, 2, 0, 2),
+		Size = UDim2.new(0, tw, 1, -4),
+		BackgroundColor3 = theme.Fill,
+		BackgroundTransparency = 0.82,
+		Parent = tabs
+	})
+	corner(tabInd, 5)
+	local modes = {"HEX", "RGB", "HSV"}
+	local modeIndex = 1
+	for i, m in ipairs(modes) do
+		if m == mode then modeIndex = i end
+	end
+	local tabM = motor(modeIndex - 1, function(v)
+		tabInd.Position = UDim2.new(0, 2 + v * tw, 0, 2)
+	end, 22, 1)
+	local tabBtns = {}
+	local setMode
+	for i, m in ipairs(modes) do
+		local b = library:Create("TextButton", {
+			Position = UDim2.new(0, 2 + (i - 1) * tw, 0, 0),
+			Size = UDim2.new(0, tw, 1, 0),
+			BackgroundTransparency = 1,
+			Text = labelOf(option, string.lower(m), m),
+			TextSize = 11,
+			Font = Enum.Font.GothamBold,
+			TextColor3 = theme.SubText,
+			Parent = tabs
+		})
+		b.Activated:Connect(function() setMode(m) end)
+		tabBtns[m] = b
+	end
 
-	local hexBox = library:Create("TextBox", {
-		Size = UDim2.new(1, 0, 1, 0),
+	--============ xem trước + ô nhập ============
+	local previewBase, previewFill
+	if hasAlpha then
+		previewBase = checker(body, fieldH, fieldH, 7, 7, "corners")
+		previewFill = library:Create("Frame", {
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v),
+			Parent = previewBase
+		})
+		corner(previewFill, 7)
+	else
+		previewBase = library:Create("Frame", {
+			Size = UDim2.new(0, fieldH, 0, fieldH),
+			BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v),
+			Parent = body
+		})
+		corner(previewBase, 7)
+		previewFill = previewBase
+	end
+	stroke(previewBase, theme.Fill, 1, 0.8)
+
+	local fields = {}
+	local function makeField(letter, onCommit, extraRight)
+		local holder = library:Create("Frame", {
+			Size = UDim2.new(0, 40, 0, fieldH),
+			BackgroundColor3 = theme.Fill,
+			BackgroundTransparency = theme.FillAlpha,
+			Visible = false,
+			Parent = body
+		})
+		corner(holder, 6)
+		local st = stroke(holder, theme.Fill, 1, theme.LineAlpha)
+		local lw = letter == "#" and 16 or 18
+		library:Create("TextLabel", {
+			Position = UDim2.new(0, 7, 0, 0),
+			Size = UDim2.new(0, lw, 1, 0),
+			BackgroundTransparency = 1,
+			Text = letter,
+			TextSize = 10,
+			Font = Enum.Font.GothamBold,
+			TextColor3 = theme.Muted,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Parent = holder
+		})
+		local box = library:Create("TextBox", {
+			Position = UDim2.new(0, 7 + lw, 0, 0),
+			Size = UDim2.new(1, -(7 + lw + (extraRight or 6)), 1, 0),
+			BackgroundTransparency = 1,
+			Text = "",
+			TextSize = 12,
+			Font = Enum.Font.GothamSemibold,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ClearTextOnFocus = false,
+			ClipsDescendants = true,
+			Parent = holder
+		})
+		local f = {holder = holder, box = box, stroke = st, lw = lw}
+		box.Focused:Connect(function()
+			tween(st, 0.15, {Color = theme.Accent, Transparency = 0})
+			pcall(function()
+				box.SelectionStart = 1
+				box.CursorPosition = #box.Text + 1
+			end)
+		end)
+		box.FocusLost:Connect(function()
+			tween(st, 0.15, {Color = theme.Fill, Transparency = theme.LineAlpha})
+			if not option.disabled then onCommit(box.Text) end
+		end)
+		function f.set(t)
+			if not box:IsFocused() then box.Text = t end
+		end
+		fields[#fields + 1] = f
+		return f
+	end
+
+	local function numberOf(text)
+		return tonumber((string.gsub(trimStr(text), "[%%°]", "")))
+	end
+
+	--chạy lại nhiều thứ nên khai báo trước
+	local refreshFields
+
+	local hexF = makeField("#", function(text)
+		local c, a = parseHex(text)
+		if not c then
+			refreshFields()
+			return
+		end
+		applyColor(c, hasAlpha and a or nil)
+	end, 36)
+	local rF = makeField("R", function(text)
+		local n = numberOf(text)
+		if not n then refreshFields() return end
+		local r, g, b = rgb8(Color3.fromHSV(cur.h, cur.s, cur.v))
+		applyColor(Color3.fromRGB(math.clamp(math.floor(n + 0.5), 0, 255), g, b))
+	end)
+	local gF = makeField("G", function(text)
+		local n = numberOf(text)
+		if not n then refreshFields() return end
+		local r, g, b = rgb8(Color3.fromHSV(cur.h, cur.s, cur.v))
+		applyColor(Color3.fromRGB(r, math.clamp(math.floor(n + 0.5), 0, 255), b))
+	end)
+	local bF = makeField("B", function(text)
+		local n = numberOf(text)
+		if not n then refreshFields() return end
+		local r, g, b = rgb8(Color3.fromHSV(cur.h, cur.s, cur.v))
+		applyColor(Color3.fromRGB(r, g, math.clamp(math.floor(n + 0.5), 0, 255)))
+	end)
+	local hF = makeField("H", function(text)
+		local n = numberOf(text)
+		if not n then refreshFields() return end
+		userSet(math.min(((n % 360) + 360) % 360 / 360, 0.9999), cur.s, cur.v)
+	end)
+	local sF = makeField("S", function(text)
+		local n = numberOf(text)
+		if not n then refreshFields() return end
+		userSet(cur.h, c01(n / 100), cur.v)
+	end)
+	local vF = makeField("V", function(text)
+		local n = numberOf(text)
+		if not n then refreshFields() return end
+		userSet(cur.h, cur.s, c01(n / 100))
+	end)
+	local aF = hasAlpha and makeField("A", function(text)
+		local n = numberOf(text)
+		if not n then refreshFields() return end
+		userSet(cur.h, cur.s, cur.v, c01(n / 100))
+	end) or nil
+
+	--nút sao chép nằm trong ô hex
+	local copyBtn = library:Create("TextButton", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -4, 0.5, 0),
+		Size = UDim2.new(0, 28, 0, fieldH - 8),
+		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = 1,
-		Text = "#" .. currentColor:ToHex(),
-		TextSize = 12,
+		Parent = hexF.holder
+	})
+	corner(copyBtn, 5)
+	local copyIcon = createIcon(copyBtn, {"lucide:copy"}, 14, theme.SubText)
+	local copyText
+	local copyW = 28
+	if not copyIcon then
+		local label = labelOf(option, "copy", "Copy")
+		copyText = library:Create("TextLabel", {
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			Text = label,
+			TextSize = 10,
+			Font = Enum.Font.GothamBold,
+			TextColor3 = theme.SubText,
+			Parent = copyBtn
+		})
+		copyW = math.max(28, measureText(label, 10, Enum.Font.GothamBold) + 12)
+		copyBtn.Size = UDim2.new(0, copyW, 0, fieldH - 8)
+	end
+	hexF.box.Size = UDim2.new(1, -(7 + hexF.lw + copyW + 8), 1, 0)
+	local copyHover, copyTint = false, nil
+	local function paintCopy()
+		local col = copyTint or (copyHover and theme.Text or theme.SubText)
+		copyBtn.BackgroundTransparency = copyHover and 0.88 or 1
+		paintIcon(copyIcon, col)
+		if copyText then copyText.TextColor3 = col end
+	end
+	interact(copyBtn, function(h)
+		copyHover = h
+		paintCopy()
+	end)
+	copyBtn.Activated:Connect(function()
+		if option:Copy() then
+			copyTint = SUCCESS
+			paintCopy()
+			task.delay(1.1, function()
+				copyTint = nil
+				if not option.destroyed then paintCopy() end
+			end)
+		end
+	end)
+
+	refreshFields = function()
+		local c = Color3.fromHSV(cur.h, cur.s, cur.v)
+		local r, g, b = rgb8(c)
+		hexF.set(hexOf(c, hasAlpha and cur.a or nil))
+		rF.set(tostring(r))
+		gF.set(tostring(g))
+		bF.set(tostring(b))
+		hF.set(tostring(math.floor(cur.h * 360 + 0.5) % 360))
+		sF.set(tostring(math.floor(cur.s * 100 + 0.5)))
+		vF.set(tostring(math.floor(cur.v * 100 + 0.5)))
+		if aF then aF.set(tostring(math.floor(cur.a * 100 + 0.5))) end
+	end
+
+	local function layoutFields()
+		local fx = PADX + fieldH + 6
+		local fw = IW - fieldH - 6
+		previewBase.Position = UDim2.new(0, PADX, 0, fieldsY)
+		for _, f in ipairs(fields) do f.holder.Visible = false end
+		if mode == "HEX" then
+			hexF.holder.Visible = true
+			hexF.holder.Position = UDim2.new(0, fx, 0, fieldsY)
+			hexF.holder.Size = UDim2.new(0, fw, 0, fieldH)
+		else
+			local list = mode == "RGB" and {rF, gF, bF} or {hF, sF, vF}
+			if aF then list[#list + 1] = aF end
+			local n = #list
+			local w = math.floor((fw - (n - 1) * 4) / n)
+			for i, f in ipairs(list) do
+				f.holder.Visible = true
+				f.holder.Position = UDim2.new(0, fx + (i - 1) * (w + 4), 0, fieldsY)
+				f.holder.Size = UDim2.new(0, w, 0, fieldH)
+			end
+		end
+	end
+
+	local function paintTabs()
+		for _, m in ipairs(modes) do
+			tabBtns[m].TextColor3 = m == mode and theme.Text or theme.SubText
+		end
+		tabStroke.Color = theme.Fill
+		tabInd.BackgroundColor3 = theme.Fill
+	end
+
+	setMode = function(m)
+		mode = m
+		option.mode = m
+		for i, name in ipairs(modes) do
+			if name == m then tabM:Goal(i - 1) end
+		end
+		paintTabs()
+		layoutFields()
+		refreshFields()
+	end
+
+	--============ bảng màu có sẵn + màu gần đây ============
+	local gap = TOUCH and 5 or 4
+	local cols = TOUCH and 8 or 10
+	local sw = math.floor((IW - (cols - 1) * gap) / cols) --ô màu tự co giãn cho vừa đúng chiều rộng
+	local paletteBtns, recentBtns = {}, {}
+	local recentCaption = library:Create("TextLabel", {
+		Size = UDim2.new(0, IW, 0, 11),
+		BackgroundTransparency = 1,
+		Text = labelOf(option, "recent", "Recent"),
+		TextSize = 10,
 		Font = Enum.Font.GothamBold,
-		ClearTextOnFocus = false,
-		Parent = hexHolder
+		TextColor3 = theme.Muted,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Visible = false,
+		Parent = body
 	})
 
-	local function setHSV(h, s, v)
-		hue, sat, val = h, s, v
-		currentColor = Color3.fromHSV(h, s, v)
-		option.satval.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
-		option.satvalSlider.Position = UDim2.new(s, 0, 1 - v, 0)
-		option.hueSlider.Position = UDim2.new(h, 0, 0.5, 0)
-		svDot.BackgroundColor3 = currentColor
-		option.visualize2.BackgroundColor3 = currentColor
-		hexBox.Text = "#" .. currentColor:ToHex()
+	local function swatchButton(col)
+		local btn = library:Create("TextButton", {
+			Size = UDim2.new(0, sw, 0, sw),
+			BackgroundColor3 = col,
+			Visible = false,
+			Parent = body
+		})
+		corner(btn, 5)
+		local st = stroke(btn, theme.Fill, 1, 0.85)
+		local e = {btn = btn, stroke = st, color = col, hover = false}
+		interact(btn, function(h)
+			e.hover = h
+			popup.paletteMark()
+		end)
+		btn.Activated:Connect(function()
+			if not option.disabled then applyColor(col) end
+		end)
+		return e
 	end
 
-	function option:updateVisuals(Color)
-		local h, s, v = Color3.toHSV(Color)
-		if s <= 0 or v <= 0 then
-			h = hue
-		end
-		setHSV(h, s, v)
-		currentColor = Color
-		option.visualize2.BackgroundColor3 = Color
-		hexBox.Text = "#" .. Color:ToHex()
-	end
-
-	hexBox.Focused:Connect(function() tween(hexStroke, 0.15, {Color = theme.Accent, Transparency = 0}) end)
-	hexBox.FocusLost:Connect(function()
-		tween(hexStroke, 0.15, {Color = theme.Fill, Transparency = theme.LineAlpha})
-		local text = hexBox.Text:gsub("#", ""):gsub("%s", "")
-		if #text == 6 and not text:find("[^%x]") then
-			local r = tonumber(text:sub(1, 2), 16)
-			local g = tonumber(text:sub(3, 4), 16)
-			local b = tonumber(text:sub(5, 6), 16)
-			option:updateVisuals(Color3.fromRGB(r, g, b))
-		else
-			hexBox.Text = "#" .. currentColor:ToHex()
-		end
-	end)
-
-	local function updateSV(input)
-		local x = math.clamp((input.Position.X - option.satval.AbsolutePosition.X) / math.max(option.satval.AbsoluteSize.X, 1), 0, 1)
-		local y = math.clamp((input.Position.Y - option.satval.AbsolutePosition.Y) / math.max(option.satval.AbsoluteSize.Y, 1), 0, 1)
-		setHSV(hue, x, 1 - y)
-	end
-
-	local function updateHue(input)
-		local x = math.clamp((input.Position.X - option.hue.AbsolutePosition.X) / math.max(option.hue.AbsoluteSize.X, 1), 0, 1)
-		setHSV(math.min(x, 0.999), sat, val)
-	end
-
-	option.satval.InputBegan:Connect(function(input)
-		if isPress(input) then
-			editingSV = true
-			activeInput = input
-			updateSV(input)
-		end
-	end)
-
-	option.hue.InputBegan:Connect(function(input)
-		if isPress(input) then
-			editingHue = true
-			activeInput = input
-			updateHue(input)
-		end
-	end)
-
-	bind(inputService.InputChanged, function(input)
-		if not (editingHue or editingSV) then return end
-		if input.UserInputType == moveInput or (input.UserInputType == touchInput and input == activeInput) then
-			if editingHue then
-				updateHue(input)
-			else
-				updateSV(input)
+	function popup.paletteMark()
+		local c = Color3.fromHSV(cur.h, cur.s, cur.v)
+		for _, list in ipairs({paletteBtns, recentBtns}) do
+			for _, e in ipairs(list) do
+				local on = sameColor(e.color, c)
+				e.stroke.Color = on and theme.Accent or theme.Fill
+				e.stroke.Thickness = on and 2 or 1
+				e.stroke.Transparency = on and 0 or (e.hover and 0.5 or 0.85)
 			end
 		end
-	end)
+	end
 
-	bind(inputService.InputEnded, function(input)
-		if isPress(input) then
-			editingHue = false
-			editingSV = false
-			activeInput = nil
+	function popup.rebuildPalette()
+		for _, e in ipairs(paletteBtns) do e.btn:Destroy() end
+		paletteBtns = {}
+		local list = option.palette
+		if list == false then return end
+		if type(list) ~= "table" then list = COLOR_PRESETS end
+		for _, entry in ipairs(list) do
+			if #paletteBtns >= cols * 2 then break end
+			local col = toColor3(entry, nil)
+			if col then paletteBtns[#paletteBtns + 1] = swatchButton(col) end
 		end
-	end)
+	end
 
-	--nút điều khiển
-	local half = (svW - 6) / 2
-	local resetBtn = miniButton(body, "Reset", 10, row1, half, btnH, false)
-	local undoBtn = miniButton(body, "Undo", 16 + half, row1, half, btnH, false)
-	local setBtn = miniButton(body, "Set", 10, row2, half, btnH, true)
-	local rainbowBtn = miniButton(body, "Rainbow", 16 + half, row2, half, btnH, false)
+	function popup.refreshRecent()
+		for _, e in ipairs(recentBtns) do e.btn:Destroy() end
+		recentBtns = {}
+		for i = 1, math.min(#recentColors, cols) do
+			recentBtns[#recentBtns + 1] = swatchButton(recentColors[i])
+		end
+		if option.open then
+			popup.relayout()
+			popup.paletteMark()
+		end
+	end
+
+	--============ nút dưới cùng ============
+	local resetBtn = miniButton(body, labelOf(option, "reset", "Reset"), 0, 0, 10, btnH, false)
+	local undoBtn = miniButton(body, labelOf(option, "undo", "Undo"), 0, 0, 10, btnH, false)
+	local applyBtn = miniButton(body, labelOf(option, "apply", "Apply"), 0, 0, 10, btnH, true)
+	local rainbowBtn = miniButton(body, labelOf(option, "rainbow", "Rainbow"), 0, 0, 10, btnH, false)
+
+	function popup.paintButtons()
+		undoBtn.label.TextTransparency = option:CanUndo() and 0 or 0.55
+		rainbowBtn.tint = option.rainbow and Color3.fromHSV(cur.h, 0.7, 1) or nil
+		rainbowBtn.paint()
+		applyBtn.button.Visible = not isLive()
+	end
 
 	resetBtn.button.Activated:Connect(function()
-		if rainbowEnabled then return end
-		previousColors = {originalColor}
-		option:SetColor(originalColor)
+		if not option.disabled then option:Reset() end
 	end)
-
 	undoBtn.button.Activated:Connect(function()
-		if rainbowEnabled then return end
-		local Num = #previousColors == 1 and 0 or 1
-		option:SetColor(previousColors[#previousColors - Num])
-		if #previousColors ~= 1 then
-			table.remove(previousColors, #previousColors)
-		end
+		if not option.disabled then option:Undo() end
 	end)
-
-	setBtn.button.Activated:Connect(function()
-		if rainbowEnabled then return end
-		table.insert(previousColors, currentColor)
-		option:SetColor(currentColor)
+	applyBtn.button.Activated:Connect(function()
+		if option.disabled or isLive() then return end
+		local snap = colorSnapshot(option)
+		commitFromCur()
+		finishUser(snap)
 	end)
-
 	rainbowBtn.button.Activated:Connect(function()
-		rainbowEnabled = not rainbowEnabled
-		if rainbowEnabled then
-			rainbowLoop = runService.Heartbeat:Connect(function()
-				local c = chroma()
-				option:SetColor(c)
-				rainbowBtn.tint = c
-				rainbowBtn.label.TextColor3 = c
-			end)
-		else
-			if rainbowLoop then
-				rainbowLoop:Disconnect()
-				rainbowLoop = nil
-			end
-			option:SetColor(previousColors[#previousColors])
-			rainbowBtn.tint = nil
-			rainbowBtn.paint()
-		end
+		if not option.disabled then option:SetRainbow(not option.rainbow) end
 	end)
+
+	--============ cập nhật ============
+	function popup.refresh()
+		local c = Color3.fromHSV(cur.h, cur.s, cur.v)
+		local pure = Color3.fromHSV(cur.h, 1, 1)
+		sv.BackgroundColor3 = pure
+		local p = UDim2.new(cur.s, 0, 1 - cur.v, 0)
+		svKnob.Position, svShadow.Position = p, p
+		svKnob.BackgroundColor3 = c
+		hueKnob.Position = UDim2.new(cur.h, 0, 0.5, 0)
+		hueKnob.BackgroundColor3 = pure
+		if alphaBase then
+			alphaFill.BackgroundColor3 = c
+			alphaKnob.Position = UDim2.new(cur.a, 0, 0.5, 0)
+			alphaKnob.BackgroundColor3 = c
+		end
+		previewFill.BackgroundColor3 = c
+		previewFill.BackgroundTransparency = hasAlpha and (1 - cur.a) or 0
+		refreshFields()
+		popup.paletteMark()
+		popup.paintButtons()
+	end
+
+	function popup.sync(source)
+		if not option.open then return end
+		if source ~= "popup" then
+			cur.h, cur.s, cur.v, cur.a = option._h, option._s, option._v, option.alpha
+		end
+		popup.refresh()
+	end
+
+	--============ bố cục (tính lại mỗi lần mở: màn hình nhỏ thì bỏ bớt bảng màu) ============
+	function popup.relayout()
+		local avail = screenSize().Y - 24
+		local palN = #paletteBtns
+		local palRows = math.ceil(palN / cols)
+		local palH = palRows > 0 and (palRows * sw + (palRows - 1) * gap) or 0
+		local recN = #recentBtns
+		local recH = recN > 0 and (13 + sw) or 0
+		local live = isLive()
+		local footH = live and btnH or (btnH * 2 + 6)
+
+		local function total(svh, showPal, showRec)
+			local t = PADX + svh + 8 + barH + (hasAlpha and (8 + barH) or 0) + 10 + tabH + 6 + fieldH + 10 + footH + PADX
+			if showPal and palH > 0 then t = t + 8 + palH end
+			if showRec and recH > 0 then t = t + 6 + recH end
+			return t
+		end
+		local svh = TOUCH and 120 or 108
+		local showPal, showRec = true, true
+		if total(svh, true, true) > avail then showRec = false end
+		if total(svh, true, showRec) > avail then showPal, showRec = false, false end
+		local t = total(svh, showPal, showRec)
+		if t > avail then svh = math.max(64, svh - (t - avail)) end
+
+		local y = PADX
+		sv.Position = UDim2.new(0, PADX, 0, y)
+		sv.Size = UDim2.new(0, IW, 0, svh)
+		y = y + svh + 8
+		hue.Position = UDim2.new(0, PADX, 0, y)
+		y = y + barH
+		if alphaBase then
+			y = y + 8
+			alphaBase.Position = UDim2.new(0, PADX, 0, y)
+			y = y + barH
+		end
+		y = y + 10
+		tabs.Position = UDim2.new(0, PADX, 0, y)
+		y = y + tabH + 6
+		fieldsY = y
+		layoutFields()
+		y = y + fieldH
+
+		local showPalN = (showPal and palH > 0) and palN or 0
+		for i, e in ipairs(paletteBtns) do
+			if i <= showPalN then
+				local r, c = math.floor((i - 1) / cols), (i - 1) % cols
+				e.btn.Visible = true
+				e.btn.Position = UDim2.new(0, PADX + c * (sw + gap), 0, y + 8 + r * (sw + gap))
+			else
+				e.btn.Visible = false
+			end
+		end
+		if showPalN > 0 then y = y + 8 + palH end
+
+		local showRecN = (showRec and recH > 0) and recN or 0
+		recentCaption.Visible = showRecN > 0
+		for i, e in ipairs(recentBtns) do
+			if i <= showRecN then
+				e.btn.Visible = true
+				e.btn.Position = UDim2.new(0, PADX + (i - 1) * (sw + gap), 0, y + 6 + 13)
+			else
+				e.btn.Visible = false
+			end
+		end
+		if showRecN > 0 then
+			recentCaption.Position = UDim2.new(0, PADX, 0, y + 6)
+			y = y + 6 + recH
+		end
+
+		y = y + 10
+		local w3 = math.floor((IW - 12) / 3)
+		local rowY = y
+		if not live then
+			applyBtn.button.Position = UDim2.new(0, PADX, 0, y)
+			applyBtn.button.Size = UDim2.new(0, IW, 0, btnH)
+			rowY = y + btnH + 6
+		end
+		local items = {resetBtn, undoBtn, rainbowBtn}
+		for i, b in ipairs(items) do
+			b.button.Position = UDim2.new(0, PADX + (i - 1) * (w3 + 6), 0, rowY)
+			b.button.Size = UDim2.new(0, i == 3 and (IW - 2 * (w3 + 6)) or w3, 0, btnH)
+		end
+		totalH = rowY + btnH + PADX
+		wrapper.Size = UDim2.new(0, W, 0, totalH)
+		popup.paintButtons()
+	end
+
+	--============ thao tác của người dùng ============
+	commitFromCur = function()
+		colorCommit(option, Color3.fromHSV(cur.h, cur.s, cur.v), cur.a, {cur.h, cur.s, cur.v}, false, "popup")
+	end
+
+	--kết thúc một thao tác: nhớ để Undo, thêm vào màu gần đây, báo OnRelease
+	finishUser = function(snap)
+		if option.color ~= snap.c or option.alpha ~= snap.a then
+			colorPush(option, snap)
+			pushRecent(option.color)
+		end
+		fireEvent(option, "release", option.color, option.alpha)
+	end
+
+	dragSet = function(h, s, v, a)
+		cur.h, cur.s, cur.v = h, s, v
+		if a ~= nil then cur.a = c01(a) end
+		if option.rainbow then
+			option._rbPhase = h - os.clock() / math.max(0.2, tonumber(option.rainbowSpeed) or 5)
+		end
+		popup.refresh()
+		if isLive() then commitFromCur() end
+	end
+
+	userSet = function(h, s, v, a)
+		if option.disabled then return end
+		local snap = colorSnapshot(option)
+		dragSet(h, s, v, a)
+		if isLive() then finishUser(snap) end
+	end
+
+	applyColor = function(col, a)
+		local h, s, v = Color3.toHSV(col)
+		if v <= 0.0001 then
+			h, s = cur.h, cur.s
+		elseif s <= 0.0001 then
+			h = cur.h
+		end
+		if option.rainbow then option:SetRainbow(false, nil, true) end
+		userSet(math.min(h, 0.9999), s, v, a)
+	end
+
+	--kéo SV / hue / alpha dùng chung bộ kéo của slider
+	local function svMove(input)
+		local x = c01((input.Position.X - sv.AbsolutePosition.X) / math.max(sv.AbsoluteSize.X, 1))
+		local y = c01((input.Position.Y - sv.AbsolutePosition.Y) / math.max(sv.AbsoluteSize.Y, 1))
+		dragSet(cur.h, x, 1 - y)
+	end
+	local function hueMove(input)
+		local x = c01((input.Position.X - hue.AbsolutePosition.X) / math.max(hue.AbsoluteSize.X, 1))
+		dragSet(math.min(x, 0.9999), cur.s, cur.v)
+	end
+	local function alphaMove(input)
+		local x = c01((input.Position.X - alphaBase.AbsolutePosition.X) / math.max(alphaBase.AbsoluteSize.X, 1))
+		dragSet(cur.h, cur.s, cur.v, x)
+	end
+
+	local function beginDrag(mover, isSV, input)
+		if option.disabled then return end
+		if sliderDrag.active then sliderDrag.active.stop() end
+		ensureSliderHooks()
+		local snap = colorSnapshot(option)
+		option._dragging = true
+		if isSV then knobM:Goal(1) end
+		sliderDrag.active = {
+			input = input,
+			move = mover,
+			stop = function()
+				option._dragging = false
+				knobM:Goal(0)
+				if isLive() then finishUser(snap) end
+			end,
+		}
+		mover(input)
+	end
+	sv.InputBegan:Connect(function(input)
+		if isPress(input) then beginDrag(svMove, true, input) end
+	end)
+	hue.InputBegan:Connect(function(input)
+		if isPress(input) then beginDrag(hueMove, false, input) end
+	end)
+	if alphaBase then
+		alphaBase.InputBegan:Connect(function(input)
+			if isPress(input) then beginDrag(alphaMove, false, input) end
+		end)
+	end
+
+	--============ mở / đóng ============
+	local function repaintStatic()
+		paintTabs()
+		paintCopy()
+		recentCaption.TextColor3 = theme.Muted
+		for _, f in ipairs(fields) do
+			f.holder.BackgroundColor3 = theme.Fill
+			f.holder.BackgroundTransparency = theme.FillAlpha
+			f.box.TextColor3 = theme.Text
+			if not f.box:IsFocused() then
+				f.stroke.Color = theme.Fill
+				f.stroke.Transparency = theme.LineAlpha
+			end
+		end
+		popup.paletteMark()
+	end
+	onTheme(repaintStatic)
 
 	setupPopup(option, option.main, wrapper, scale, function()
-		return W, H, -8
+		cur.h, cur.s, cur.v, cur.a = option._h, option._s, option._v, option.alpha
+		popup.refreshRecent()
+		popup.relayout()
+		popup.refresh()
+		return W, totalH, -8
 	end, function(open)
-		if option.setSwatchOpen then
-			option.setSwatchOpen(open)
+		if rowUi and rowUi.setSwatchOpen then rowUi.setSwatchOpen(open) end
+		if open then
+			ensureListKeys()
+			listKeys.active = {option = option, key = function(code)
+				if code == Enum.KeyCode.Escape then option:Close() end
+			end}
+		else
+			if listKeys.active and listKeys.active.option == option then listKeys.active = nil end
+			local a = sliderDrag.active
+			if option._dragging and a then
+				sliderDrag.active = nil
+				a.stop()
+			end
+			for _, f in ipairs(fields) do
+				if f.box:IsFocused() then f.box:ReleaseFocus() end
+			end
 		end
+		fireEvent(option, open and "open" or "close")
 	end)
 
-	return option
+	function popup.destroy()
+		colorPopups[popup] = nil
+		if option.open then option:Close() end
+		wrapper:Destroy()
+	end
+
+	colorPopups[popup] = true
+	popup.rebuildPalette()
+	paintTabs()
+	paintCopy()
+	layoutFields()
+	refreshFields()
+	return popup
 end
 
 local function createColor(option, parent, holder)
-	local hoverV, openV = 0, 0
+	local disabled = option.disabled == true or option.Disabled == true
+	option.disabled = disabled
+	option.visible = option.visible ~= false and option.Visible ~= false
+	local hoverV, openV, disV = 0, 0, 0
+	local SW_W, SW_H = TOUCH and 38 or 34, TOUCH and 24 or 20
+	local popup, lazyOpen
+	local paintSwatch, paint
 
 	option.main = library:Create("TextButton", {
+		Name = "Color",
 		LayoutOrder = option.position,
 		Size = UDim2.new(1, 0, 0, ROW_H),
 		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = 1,
+		Visible = option.visible,
 		Parent = parent.content
 	})
-	corner(option.main, 8)
+	local main = option.main
+	corner(main, 8)
+	option.Instance = main
 
-	local icon, shift = rowIcon(option, option.main, 10, 0.5, 0)
+	local icon, shift = rowIcon(option, main, 10, 0.5, 0)
 	local label = library:Create("TextLabel", {
+		Name = "Label",
 		Position = UDim2.new(0, 10 + shift, 0, 0),
-		Size = UDim2.new(1, -62 - shift, 1, 0),
+		Size = UDim2.new(1, -(SW_W + 24 + shift), 1, 0),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 13,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
-		Parent = option.main
+		Parent = main
 	})
-
-	option.visualize = library:Create("Frame", {
+	local hexLabel = library:Create("TextLabel", {
+		Name = "Hex",
 		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -10, 0.5, 0),
-		Size = UDim2.new(0, 32, 0, 18),
-		BackgroundColor3 = option.color,
-		Parent = option.main
+		Position = UDim2.new(1, -(SW_W + 18), 0.5, 0),
+		Size = UDim2.new(0, 70, 0, 16),
+		BackgroundTransparency = 1,
+		Text = "",
+		TextSize = 11,
+		Font = Enum.Font.GothamMedium,
+		TextColor3 = theme.Muted,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Visible = false,
+		Parent = main
 	})
-	corner(option.visualize, 5)
-	option.swatchStroke = stroke(option.visualize, theme.Fill, 1, 0.8)
 
-	local function paint()
-		option.main.BackgroundTransparency = c01(mix(1, 0.94, hoverV))
-		option.swatchStroke.Color = theme.Fill:Lerp(theme.Accent, c01(openV))
-		option.swatchStroke.Transparency = c01(mix(mix(0.8, 0.5, hoverV), 0, c01(openV)))
-		paintIcon(icon, theme.SubText:Lerp(theme.Text, c01(math.max(hoverV, openV))))
+	local swatch, swatchFill, swatchStroke
+	local function layoutLabel()
+		local hexW = option.showHex and 74 or 0
+		hexLabel.Visible = option.showHex == true
+		label.Position = UDim2.new(0, 10 + shift, 0, 0)
+		label.Size = UDim2.new(1, -(SW_W + 24 + shift + hexW), 1, 0)
 	end
+
+	--ô màu (có nền caro khi bật alpha)
+	local function buildSwatch()
+		if swatch then swatch:Destroy() end
+		if option.alphaEnabled then
+			swatch = checker(main, SW_W, SW_H, 5, 6, "corners")
+			swatchFill = library:Create("Frame", {
+				Size = UDim2.new(1, 0, 1, 0),
+				BackgroundColor3 = option.color,
+				Parent = swatch
+			})
+			corner(swatchFill, 6)
+		else
+			swatch = library:Create("Frame", {
+				Size = UDim2.new(0, SW_W, 0, SW_H),
+				BackgroundColor3 = option.color,
+				Parent = main
+			})
+			corner(swatch, 6)
+			swatchFill = swatch
+		end
+		swatch.Name = "Swatch"
+		swatch.AnchorPoint = Vector2.new(1, 0.5)
+		swatch.Position = UDim2.new(1, -10, 0.5, 0)
+		swatchStroke = stroke(swatch, theme.Fill, 1, 0.8)
+		option.visualize = swatch
+		option.swatchStroke = swatchStroke
+	end
+
+	paintSwatch = function()
+		swatchFill.BackgroundColor3 = option.color
+		swatchFill.BackgroundTransparency = option.alphaEnabled and (1 - option.alpha) or 0
+		hexLabel.Text = "#" .. hexOf(option.color, option.alphaEnabled and option.alpha or nil)
+	end
+
+	paint = function()
+		local dis = disV
+		main.BackgroundTransparency = fade(c01(mix(1, 0.94, hoverV)), dis)
+		swatchStroke.Color = theme.Fill:Lerp(theme.Accent, c01(openV))
+		swatchStroke.Transparency = fade(c01(mix(mix(0.8, 0.5, hoverV), 0, c01(openV))), dis)
+		label.TextColor3 = theme.Dim:Lerp(theme.Text, c01(math.max(hoverV, openV)))
+		label.TextTransparency = 0.55 * dis
+		hexLabel.TextColor3 = theme.Muted
+		hexLabel.TextTransparency = 0.55 * dis
+		paintIcon(icon, theme.SubText:Lerp(theme.Text, c01(math.max(hoverV, openV))))
+		setIconTransparency(icon, 0.55 * dis)
+	end
+
+	buildSwatch()
+	layoutLabel()
+	paintSwatch()
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
 	local openM = motor(0, function(v) openV = v; paint() end, 22, 1)
-	option.setSwatchOpen = function(open) openM:Goal(open and 1 or 0) end
+	local disM = motor(disabled and 1 or 0, function(v) disV = v; paint() end, 20, 1)
 
-	interact(option.main, function(h)
+	interact(main, function(h)
+		if disabled then h = false end
 		hoverM:Goal(h and 1 or 0)
 	end)
-	option.main.Activated:Connect(function()
-		if not option.mainHolder then
-			createColorPickerWindow(option)
-		end
+	main.Activated:Connect(function()
+		if disabled then return end
 		if option.open then
 			option:Close()
 		else
 			option:Open()
 		end
 	end)
-	attachTooltip(option.main, option)
+	attachTooltip(main, option)
 
-	function option:SetColor(newColor)
-		if self.mainHolder then
-			self:updateVisuals(newColor)
-		end
-		self.visualize.BackgroundColor3 = newColor
-		library.flags[self.flag] = newColor
-		self.color = newColor
-		self.callback(newColor)
+	--bảng chọn màu chỉ dựng khi mở lần đầu
+	local function ensurePopup()
+		if popup then return end
+		popup = createColorPopup(option, {
+			setSwatchOpen = function(open) openM:Goal(open and 1 or 0) end,
+		})
+	end
+	lazyOpen = function(self)
+		if self.destroyed or disabled then return end
+		ensurePopup()
+		if self.Open ~= lazyOpen then self:Open() end
+	end
+	option.Open = lazyOpen
+	option.Close = function() end
+
+	local function rebuildPopup()
+		if not popup then return end
+		local wasOpen = option.open
+		popup.destroy()
+		popup = nil
+		option.mainHolder = nil
+		option.Open = lazyOpen
+		option.Close = function() end
+		if wasOpen then option:Open() end
 	end
 
-	setmetatable(option, {__newindex = function(t, i, v)
-		if i == "Text" then
-			label.Text = tostring(v)
-		else
-			rawset(t, i, v)
-		end
-	end})
+	option._ui = {
+		update = function(source)
+			paintSwatch()
+			if popup then popup.sync(source) end
+		end,
+		text = function() label.Text = option.text end,
+		icon = function()
+			if icon then icon.holder:Destroy() end
+			icon, shift = rowIcon(option, main, 10, 0.5, 0)
+			layoutLabel()
+			paint()
+		end,
+		disabled = function(state)
+			disabled = state
+			disM:Goal(state and 1 or 0)
+			if state then
+				hoverM:Goal(0)
+				if option.open then option:Close() end
+			end
+		end,
+		visible = function()
+			main.Visible = option.visible
+			if not option.visible then
+				hideTip()
+				if option.open then option:Close() end
+			end
+		end,
+		rainbow = function()
+			paintSwatch()
+			if popup then popup.paintButtons() end
+		end,
+		alphaMode = function()
+			buildSwatch()
+			paintSwatch()
+			paint()
+			rebuildPopup()
+		end,
+		palette = function()
+			if popup then
+				popup.rebuildPalette()
+				if option.open then
+					popup.relayout()
+					popup.paletteMark()
+				end
+			end
+		end,
+		hex = function()
+			layoutLabel()
+			paintSwatch()
+		end,
+		destroy = function()
+			if popup then popup.destroy() end
+			hideTip()
+			main:Destroy()
+		end,
+	}
+	paint()
 end
 
 local function loadOptions(option, holder)
@@ -5069,14 +7572,18 @@ local function getFnctions(parent)
 	function parent:AddBox(option)
 		option = typeof(option) == "table" and option or {}
 		option.icon = option.icon or option.Icon
-		option.text = tostring(option.text)
-		option.value = tostring(option.value or "")
+		option.text = tostring(option.text == nil and "" or option.text)
+		option.placeholder = option.placeholder or option.Placeholder
 		option.callback = typeof(option.callback) == "function" and option.callback or function() end
 		option.type = "box"
 		option.position = #self.options
-		option.flag = option.flag or option.text
+		if option.flag == nil or option.flag == "" then
+			option.flag = option.text ~= "" and option.text or ("Box_" .. tostring(option.position))
+		end
+		boxInit(option)
 		library.flags[option.flag] = option.value
 		table.insert(self.options, option)
+		boxApi(option)
 
 		return option
 	end
@@ -5085,14 +7592,20 @@ local function getFnctions(parent)
 		option = typeof(option) == "table" and option or {}
 		option.icon = option.icon or option.Icon
 		option.text = tostring(option.text)
-		option.color = typeof(option.color) == "table" and Color3.new(tonumber(option.color[1]), tonumber(option.color[2]), tonumber(option.color[3])) or option.color or Color3.new(1, 1, 1)
 		option.callback = typeof(option.callback) == "function" and option.callback or function() end
-		option.open = false
 		option.type = "color"
 		option.position = #self.options
 		option.flag = option.flag or option.text
+		local wantRainbow = option.rainbow == true
+		option.rainbow = false
+		colorInit(option)
 		library.flags[option.flag] = option.color
+		if option.alphaEnabled then
+			library.flags[option.flag .. "_alpha"] = option.alpha
+		end
 		table.insert(self.options, option)
+		colorApi(option)
+		if wantRainbow then option:SetRainbow(true) end
 
 		return option
 	end

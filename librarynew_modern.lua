@@ -508,17 +508,30 @@ end
 
 local function motor(initial, apply, frequency, damping)
 	local m = {pos = initial, vel = 0, goal = initial, w = frequency or 18, d = damping or 1, apply = apply}
+	local refresher = function() m.apply(m.pos) end
 	function m:Goal(v)
-		if v == self.goal then return end
+		if self.dead or v == self.goal then return end
 		self.goal = v
 		springs[self] = true
 	end
 	function m:Snap(v)
+		if self.dead then return end
 		self.pos, self.goal, self.vel = v, v, 0
 		springs[self] = nil
 		self.apply(v)
 	end
-	table.insert(refreshers, function() m.apply(m.pos) end)
+	--Huỷ motor: gỡ khỏi lò xo + danh sách refresh (control / toast bị xoá thì không rò bộ nhớ)
+	function m:Destroy()
+		self.dead = true
+		springs[self] = nil
+		for i = #refreshers, 1, -1 do
+			if refreshers[i] == refresher then
+				table.remove(refreshers, i)
+				break
+			end
+		end
+	end
+	table.insert(refreshers, refresher)
 	apply(initial)
 	return m
 end
@@ -1316,55 +1329,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 	end
 
 	return parentTable
-end
-
-local function createLabel(option, parent)
-	local holder = library:Create("Frame", {
-		LayoutOrder = option.position,
-		Size = UDim2.new(1, 0, 0, 24),
-		BackgroundTransparency = 1,
-		Parent = parent.content
-	})
-	local icon = createIcon(holder, option.icon, 14, theme.SubText)
-	local shift = icon and 22 or 0
-	local main = library:Create("TextLabel", {
-		Position = UDim2.new(0, shift, 0, 0),
-		Size = UDim2.new(1, -shift, 1, 0),
-		BackgroundTransparency = 1,
-		Text = option.text,
-		TextSize = 12,
-		Font = Enum.Font.GothamMedium,
-		TextColor3 = theme.SubText,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextYAlignment = icon and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center,
-		TextWrapped = true,
-		Parent = holder
-	})
-	padding(main, 10, 10, icon and 5 or 0, 0)
-	if icon then
-		icon.holder.AnchorPoint = Vector2.new(0, 0)
-		icon.holder.Position = UDim2.new(0, 10, 0, 5)
-	end
-
-	local function fit()
-		holder.Size = UDim2.new(1, 0, 0, math.max(24, main.TextBounds.Y + (icon and 10 or 8)))
-	end
-	main:GetPropertyChangedSignal("TextBounds"):Connect(fit)
-	fit()
-	onTheme(function() main.TextColor3 = theme.SubText end)
-	attachTooltip(main, option)
-
-	function option:SetText(text)
-		main.Text = tostring(text)
-	end
-
-	setmetatable(option, {__newindex = function(t, i, v)
-		if i == "Text" then
-			main.Text = tostring(v)
-		else
-			rawset(t, i, v)
-		end
-	end})
 end
 
 local function createDivider(option, parent)
@@ -7447,10 +7411,1693 @@ local function createColor(option, parent, holder)
 	paint()
 end
 
+--Label + Notify nằm trong một hàm riêng: file đã gần chạm giới hạn 200 biến local của chunk chính.
+local labelKit = (function()
+	--[[ ============================================================================
+		LABEL v5  (AddLabel viết lại)
+		AddLabel("chữ") hoặc AddLabel({
+			text, title,                    --nội dung (title = dòng tiêu đề đậm phía trên)
+			style = "default" | "muted" | "header" | "title" | "info" | "success" | "warning" | "error"
+			      | "callout" | "card" | "code",
+			color = Color3,                 --màu chữ (kiểu thường) hoặc màu nhấn (callout / card / code)
+			icon = "lucide:info" | rbxassetid | false,   --callout có icon mặc định, icon = false để tắt
+			value = "v1.0", valueColor = Color3,         --nhãn nhỏ (badge) ở bên phải
+			size, font, align = "Left" | "Center" | "Right", upper,
+			rich = true,                    --RichText: <b>, <i>, <font color="#f55">...
+			wrap = false, maxLines = 2,     --không xuống dòng / giới hạn số dòng (cắt bằng "...")
+			copy = true | "chuỗi khác",     --bấm vào để chép vào clipboard (copiedText = chữ báo "Copied")
+			callback = fn, tooltip, visible
+		})
+		API (dùng được cả TRƯỚC lẫn SAU library:Init()): SetText(fmt, ...), SetTitle, SetValue, SetColor, SetStyle,
+		SetIcon, SetTooltip, SetRich, SetSize, SetFont, SetAlign, SetWrap, SetMaxLines, SetCopyable, SetCallback,
+		OnClick, Click, Flash, SetVisible, IsVisible, Update({...}), Destroy.  label.Text = "..." vẫn dùng được.
+		AddLabel gọi sau Init (window / folder đã dựng) sẽ hiện ngay.
+	============================================================================ ]]
+
+	--Màu / icon theo trạng thái: dùng chung cho AddLabel (style) và Notify (Type)
+	local STATUS = {
+		info = {Color3.fromRGB(90, 170, 255), {"lucide:info"}},
+		success = {library.themes.Emerald, {"lucide:circle-check", "lucide:check-circle"}},
+		warning = {Color3.fromRGB(255, 190, 70), {"lucide:triangle-alert", "lucide:alert-triangle"}},
+		error = {library.themes.Crimson, {"lucide:circle-x", "lucide:x-circle"}},
+		loading = {false, {"lucide:loader-circle", "lucide:loader-2", "lucide:loader"}}, --false = dùng màu accent
+	}
+	local STATUS_ALIAS = {
+		danger = "error", err = "error", fail = "error", failed = "error", failure = "error",
+		warn = "warning", caution = "warning",
+		ok = "success", done = "success", good = "success", complete = "success", completed = "success",
+		note = "info", information = "info", notice = "info", tip = "info",
+		busy = "loading", wait = "loading", progress = "loading", pending = "loading",
+	}
+	local function statusOf(name)
+		if name == nil then return nil, nil end
+		local key = string.lower(tostring(name))
+		key = STATUS_ALIAS[key] or key
+		return STATUS[key], key
+	end
+
+	--Bỏ thẻ RichText để đo / chép chữ thuần
+	local function stripRich(s)
+		s = string.gsub(s, "<br%s*/?>", "\n")
+		s = string.gsub(s, "<[^>]->", "")
+		s = string.gsub(s, "&lt;", "<")
+		s = string.gsub(s, "&gt;", ">")
+		s = string.gsub(s, "&quot;", "\"")
+		s = string.gsub(s, "&apos;", "'")
+		s = string.gsub(s, "&amp;", "&")
+		return s
+	end
+
+	--Chiều cao đoạn chữ khi xuống dòng trong bề rộng width (không tin vào TextBounds vì nó chỉ có sau khi layout)
+	local function textHeight(text, size, font, width, rich, wrap)
+		if text == nil or text == "" then return 0 end
+		if rich then text = stripRich(text) end
+		local ok, v = pcall(function()
+			return textService:GetTextSize(text, size, font, Vector2.new(wrap == false and 100000 or math.max(10, width), 100000))
+		end)
+		if ok and v then return math.ceil(v.Y) end
+		local lines = wrap == false and 1 or math.max(1, math.ceil(#text * size * 0.55 / math.max(10, width)))
+		return lines * (size + 3)
+	end
+
+	local function textWidth(text, size, font)
+		local ok, v = pcall(function()
+			return textService:GetTextSize(text, size, font, Vector2.new(100000, 100000))
+		end)
+		if ok and v then return math.ceil(v.X) end
+		return math.ceil(#text * size * 0.55)
+	end
+
+	local lineCache = {}
+	local function lineHeight(size, font)
+		local key = tostring(size) .. tostring(font)
+		local v = lineCache[key]
+		if not v then
+			v = textHeight("Ag", size, font, 100000, false, false)
+			lineCache[key] = v
+		end
+		return v
+	end
+
+	local function resolveFont(value, default)
+		if typeof(value) == "EnumItem" then return value end
+		if type(value) == "string" then
+			local ok, font = pcall(function() return Enum.Font[value] end)
+			if ok and font then return font end
+		end
+		return default
+	end
+
+	local function resolveAlign(value, default)
+		if typeof(value) == "EnumItem" then return value end
+		local v = type(value) == "string" and string.lower(value) or nil
+		if v == "center" or v == "middle" then return Enum.TextXAlignment.Center end
+		if v == "right" then return Enum.TextXAlignment.Right end
+		if v == "left" then return Enum.TextXAlignment.Left end
+		return default
+	end
+
+	--Gỡ hàm khỏi danh sách refreshers (onTheme / motor) khi control bị huỷ, tránh rò bộ nhớ
+	local function offTheme(fn)
+		for i = #refreshers, 1, -1 do
+			if refreshers[i] == fn then
+				table.remove(refreshers, i)
+				return
+			end
+		end
+	end
+
+	--Tên khoá viết hoa / đồng nghĩa -> tên chuẩn (chữ thường)
+	local LABEL_CAPS = {
+		Text = "text", Title = "title", Value = "value", Badge = "value", badge = "value",
+		ValueColor = "valueColor", Color = "color", Icon = "icon",
+		Style = "style", Variant = "style", variant = "style", Kind = "style", kind = "style",
+		Tooltip = "tooltip", Size = "size", Font = "font",
+		Align = "align", Alignment = "align", alignment = "align",
+		Rich = "rich", RichText = "rich", richText = "rich", Wrap = "wrap", MaxLines = "maxLines",
+		Copy = "copy", Copyable = "copy", copyable = "copy", CopyText = "copyText", CopiedText = "copiedText",
+		Upper = "upper", Visible = "visible", Callback = "callback", OnClick = "callback", onClick = "callback",
+	}
+
+	local function normalizeLabel(option)
+		for from, to in pairs(LABEL_CAPS) do
+			local v = rawget(option, from)
+			if v ~= nil then
+				if rawget(option, to) == nil then rawset(option, to, v) end
+				rawset(option, from, nil)
+			end
+		end
+		option.text = option.text ~= nil and tostring(option.text) or ""
+		if option.title ~= nil then option.title = tostring(option.title) end
+		if option.value ~= nil then option.value = tostring(option.value) end
+		if type(option.copy) == "string" then
+			option.copyText = option.copy
+			option.copy = true
+		end
+		option.copy = option.copy == true
+		option.rich = option.rich == true
+		option.visible = option.visible ~= false
+		if typeof(option.callback) ~= "function" then option.callback = nil end
+	end
+
+	local LABEL_KEYS = {
+		text = true, title = true, value = true, valueColor = true, color = true, icon = true, style = true,
+		tooltip = true, size = true, font = true, align = true, rich = true, wrap = true, maxLines = true,
+		copy = true, copyText = true, copiedText = true, upper = true, visible = true, callback = true,
+	}
+	local LABEL_PROXY = {
+		Text = "SetText", Title = "SetTitle", Value = "SetValue", Color = "SetColor", Icon = "SetIcon",
+		Style = "SetStyle", Tooltip = "SetTooltip", Visible = "SetVisible",
+	}
+	local LABEL_READ = {
+		Text = "text", Title = "title", Value = "value", Color = "color", Icon = "icon",
+		Style = "style", Tooltip = "tooltip", Visible = "visible",
+	}
+
+	local function labelApi(option)
+		local function poke(self)
+			local ui2 = self._ui
+			if ui2 then ui2.refresh() end
+			return self
+		end
+
+		function option:SetText(text, ...)
+			if text == nil then text = "" end
+			if select("#", ...) > 0 then
+				local ok, res = pcall(string.format, tostring(text), ...)
+				if ok then text = res end
+			end
+			self.text = tostring(text)
+			return poke(self)
+		end
+		function option:GetText() return self.text end
+		function option:SetTitle(title)
+			self.title = title ~= nil and tostring(title) or nil
+			return poke(self)
+		end
+		function option:GetTitle() return self.title end
+		function option:SetValue(value, color)
+			self.value = value ~= nil and tostring(value) or nil
+			if color ~= nil then self.valueColor = color end
+			return poke(self)
+		end
+		function option:SetColor(color)
+			self.color = typeof(color) == "Color3" and color or nil
+			return poke(self)
+		end
+		function option:SetStyle(style, color)
+			self.style = style
+			if color ~= nil then self.color = color end
+			return poke(self)
+		end
+		function option:SetIcon(icon) --SetIcon(nil) = icon mặc định của style, SetIcon(false) = không icon
+			self.icon = icon
+			return poke(self)
+		end
+		function option:SetTooltip(text) self.tooltip = text end
+		function option:SetRich(state) self.rich = state == true; return poke(self) end
+		function option:SetSize(size) self.size = tonumber(size); return poke(self) end
+		function option:SetFont(font) self.font = font; return poke(self) end
+		function option:SetAlign(align) self.align = align; return poke(self) end
+		function option:SetWrap(state) self.wrap = state; return poke(self) end
+		function option:SetMaxLines(n) self.maxLines = tonumber(n); return poke(self) end
+		function option:SetCopyable(state, text)
+			self.copy = state ~= false and state ~= nil
+			if text ~= nil then self.copyText = tostring(text) end
+			return poke(self)
+		end
+		function option:SetCallback(fn)
+			self.callback = typeof(fn) == "function" and fn or nil
+			return poke(self)
+		end
+		function option:OnClick(fn)
+			local conn = addListener(self, fn)
+			poke(self)
+			return conn
+		end
+		function option:Click()
+			local ui2 = self._ui
+			if ui2 then ui2.click() else
+				safeCall("label callback", self.callback, self)
+				fireListeners(self)
+			end
+		end
+		function option:Flash(color)
+			local ui2 = self._ui
+			if ui2 then ui2.flash(color) end
+		end
+		function option:SetVisible(state)
+			self.visible = state ~= false
+			local ui2 = self._ui
+			if ui2 then ui2.refresh() end
+			if not self.visible then hideTip() end
+			return self
+		end
+		function option:IsVisible() return self.visible ~= false end
+		function option:Update(patch)
+			if type(patch) ~= "table" then return self end
+			local copy = {}
+			for k, v in pairs(patch) do copy[k] = v end
+			normalizeLabel(copy)
+			for k, v in pairs(patch) do
+				local to = LABEL_CAPS[k] or k
+				if LABEL_KEYS[to] then
+					rawset(self, to, copy[to])
+				end
+			end
+			return poke(self)
+		end
+		function option:Destroy()
+			if self.destroyed then return end
+			self.destroyed = true
+			local ui2 = self._ui
+			if ui2 then ui2.destroy() end
+			hideTip()
+		end
+
+		setmetatable(option, {
+			__newindex = function(t, k, v)
+				local fn = LABEL_PROXY[k]
+				if fn then t[fn](t, v) else rawset(t, k, v) end
+			end,
+			__index = function(_, k)
+				local field = LABEL_READ[k]
+				if field then return rawget(option, field) end
+				return nil
+			end,
+		})
+	end
+
+	local function createLabel(option, parent)
+		if option._ui or option.destroyed then return end
+		local ui2 = {}
+		rawset(option, "_ui", ui2)
+
+		local destroyed = false
+		local hoverV, pressV, flashV = 0, 0, 0
+		local hoverM, pressM, flashM
+		local style, metrics, shownText
+		local iconObj, iconKey
+		local baseText = theme.SubText
+		local flashColor
+		local paint, themeFn
+
+		local holder = library:Create("Frame", {
+			Name = "Label",
+			LayoutOrder = option.position,
+			Size = UDim2.new(1, 0, 0, 24),
+			BackgroundTransparency = 1,
+			Visible = option.visible ~= false,
+			Parent = parent.content,
+		})
+		option.Instance = holder
+
+		local surface = library:Create("TextButton", {
+			Name = "Surface",
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundColor3 = theme.Fill,
+			BackgroundTransparency = 1,
+			Active = false,
+			Parent = holder,
+		})
+		corner(surface, 8)
+		local line = stroke(surface, theme.Fill, 1, 1)
+
+		--các phần tử tạo khi cần (ZIndex cố định để phần tạo sau không đè lên chữ)
+		local glow, bar, chip, chipText, chipStroke, headLine, pill, titleLabel
+
+		local textLabel = library:Create("TextLabel", {
+			Name = "Text",
+			BackgroundTransparency = 1,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			TextWrapped = true,
+			ZIndex = 3,
+			Parent = surface,
+		})
+
+		local function getTitle()
+			if not titleLabel then
+				titleLabel = library:Create("TextLabel", {
+					Name = "Title",
+					BackgroundTransparency = 1,
+					Font = Enum.Font.GothamBold,
+					TextSize = 13,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextYAlignment = Enum.TextYAlignment.Top,
+					TextTruncate = Enum.TextTruncate.AtEnd,
+					ZIndex = 3,
+					Parent = surface,
+				})
+			end
+			return titleLabel
+		end
+		local function getGlow()
+			if not glow then
+				glow = library:Create("Frame", {
+					Name = "Glow",
+					Size = UDim2.new(1, 0, 1, 0),
+					BackgroundColor3 = theme.Fill,
+					BackgroundTransparency = 0,
+					ZIndex = 1,
+					Parent = surface,
+				})
+				corner(glow, 8)
+				library:Create("UIGradient", {
+					Transparency = NumberSequence.new({
+						NumberSequenceKeypoint.new(0, 0.86),
+						NumberSequenceKeypoint.new(0.6, 1),
+						NumberSequenceKeypoint.new(1, 1),
+					}),
+					Parent = glow,
+				})
+			end
+			return glow
+		end
+		local function getBar()
+			if not bar then
+				bar = library:Create("Frame", {
+					Name = "Bar",
+					AnchorPoint = Vector2.new(0, 0.5),
+					Position = UDim2.new(0, 8, 0.5, 0),
+					Size = UDim2.new(0, 3, 1, -16),
+					BackgroundColor3 = theme.Accent,
+					ZIndex = 2,
+					Parent = surface,
+				})
+				corner(bar, 2)
+			end
+			return bar
+		end
+		local function getChip()
+			if not chip then
+				chip = library:Create("Frame", {
+					Name = "Value",
+					AnchorPoint = Vector2.new(1, 0),
+					BackgroundColor3 = theme.Fill,
+					BackgroundTransparency = 0.9,
+					ZIndex = 3,
+					Parent = surface,
+				})
+				corner(chip, 6)
+				chipStroke = stroke(chip, theme.Fill, 1, 0.88)
+				chipText = library:Create("TextLabel", {
+					Size = UDim2.new(1, 0, 1, 0),
+					BackgroundTransparency = 1,
+					TextSize = 11,
+					Font = Enum.Font.GothamSemibold,
+					TextXAlignment = Enum.TextXAlignment.Center,
+					ZIndex = 4,
+					Parent = chip,
+				})
+			end
+			return chip
+		end
+		local function getRule()
+			if not headLine then
+				headLine = library:Create("Frame", {
+					Name = "Rule",
+					AnchorPoint = Vector2.new(0, 0.5),
+					BackgroundColor3 = theme.Fill,
+					BackgroundTransparency = 0.86,
+					ZIndex = 2,
+					Parent = surface,
+				})
+				library:Create("UIGradient", {Transparency = NumberSequence.new(0, 1), Parent = headLine})
+			end
+			return headLine
+		end
+
+		local function clickable()
+			return typeof(option.callback) == "function"
+				or (option.listeners ~= nil and #option.listeners > 0)
+				or option.copy == true
+		end
+
+		local function ensureMotors()
+			if hoverM then return end
+			hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
+			pressM = motor(0, function(v) pressV = v; paint() end, 26, 1)
+			flashM = motor(0, function(v) flashV = v; paint() end, 14, 1)
+		end
+
+		--Style: quyết định kiểu hiển thị + kích thước
+		local function resolve()
+			local raw = string.lower(tostring(option.style or "default"))
+			local custom = typeof(option.color) == "Color3" and option.color or nil
+			local status, statusName = statusOf(raw)
+			if statusName == "loading" then status = nil end
+			local s = {mode = "plain", custom = custom}
+			if status then
+				s.mode = "callout"
+				s.tint = custom or status[1]
+				s.statusIcon = status[2]
+			elseif raw == "callout" or raw == "alert" or raw == "banner" then
+				s.mode = "callout"
+				s.tint = custom or theme.Accent
+			elseif raw == "header" or raw == "heading" or raw == "section" then
+				s.mode = "header"
+			elseif raw == "title" then
+				s.mode = "title"
+			elseif raw == "code" or raw == "mono" or raw == "monospace" then
+				s.mode = "code"
+				s.tint = custom
+			elseif raw == "card" or raw == "box" or raw == "panel" then
+				s.mode = "card"
+				s.tint = custom
+			elseif raw == "muted" or raw == "subtle" or raw == "dim" then
+				s.muted = true
+			end
+
+			local m = {titleSize = 13}
+			local sizeOpt = tonumber(option.size)
+			local mode = s.mode
+			if mode == "header" then
+				m.padL, m.padR, m.padT, m.padB, m.minH = 10, 10, 6, 4, 26
+				m.size, m.font, m.icon, m.wrap = sizeOpt or 12, resolveFont(option.font, Enum.Font.GothamBold), 14, false
+			elseif mode == "title" then
+				m.padL, m.padR, m.padT, m.padB, m.minH = 10, 10, 6, 4, 0
+				m.size, m.font, m.icon, m.wrap = sizeOpt or 15, resolveFont(option.font, Enum.Font.GothamBold), 18, true
+			elseif mode == "code" then
+				m.padL, m.padR, m.padT, m.padB, m.minH = 12, 12, 9, 9, 0
+				m.size, m.font, m.icon, m.wrap = sizeOpt or 12, resolveFont(option.font, Enum.Font.Code), 14, true
+			elseif mode == "card" then
+				m.padL, m.padR, m.padT, m.padB, m.minH = 12, 12, 10, 10, 0
+				m.size, m.font, m.icon, m.wrap = sizeOpt or 12, resolveFont(option.font, Enum.Font.GothamMedium), 16, true
+			elseif mode == "callout" then
+				m.padL, m.padR, m.padT, m.padB, m.minH = 22, 12, 10, 10, 0
+				m.size, m.font, m.icon, m.wrap = sizeOpt or 12, resolveFont(option.font, Enum.Font.GothamMedium), 16, true
+			else
+				m.padL, m.padR, m.padT, m.padB, m.minH = 10, 10, 4, 4, 24
+				m.size, m.font, m.icon, m.wrap = sizeOpt or 12, resolveFont(option.font, Enum.Font.GothamMedium), 14, true
+			end
+			if option.wrap == true then m.wrap = true elseif option.wrap == false then m.wrap = false end
+			m.lines = tonumber(option.maxLines)
+			if m.lines and m.lines < 1 then m.lines = nil end
+			return s, m
+		end
+
+		local function applyColors()
+			if not style then return end
+			local mode, tint, custom = style.mode, style.tint, style.custom
+			local textCol, titleCol, iconCol
+			if mode == "plain" then
+				textCol = custom or (style.muted and theme.SubText:Lerp(theme.Muted, 0.45) or theme.SubText)
+				titleCol, iconCol = theme.Text, custom or theme.SubText
+			elseif mode == "header" then
+				textCol, titleCol, iconCol = custom or theme.Dim, theme.Text, custom or theme.SubText
+			elseif mode == "title" then
+				textCol, titleCol, iconCol = custom or theme.Text, theme.Text, custom or theme.Text
+			elseif mode == "code" then
+				textCol, titleCol, iconCol = custom or theme.Text, theme.Text, tint or theme.SubText
+			else
+				textCol, titleCol, iconCol = theme.Dim, theme.Text, tint or theme.SubText
+			end
+			baseText = textCol
+			textLabel.TextColor3 = textCol
+			if titleLabel then titleLabel.TextColor3 = titleCol end
+			paintIcon(iconObj, iconCol)
+			if bar then bar.BackgroundColor3 = tint or theme.Accent end
+			if glow then glow.BackgroundColor3 = tint or theme.Fill end
+			if chip then
+				local vc = typeof(option.valueColor) == "Color3" and option.valueColor or tint
+				chip.BackgroundColor3 = vc or theme.Fill
+				chip.BackgroundTransparency = vc and 0.84 or 0.9
+				chipStroke.Color = vc or theme.Fill
+				chipStroke.Transparency = vc and 0.6 or 0.88
+				chipText.TextColor3 = vc and vc:Lerp(Color3.new(1, 1, 1), 0.35) or theme.Dim
+			end
+			if headLine then headLine.BackgroundColor3 = theme.Fill end
+			if pill then
+				pill.BackgroundColor3 = theme.Text
+				pill.TextColor3 = onColor(theme.Text)
+			end
+		end
+
+		local function layout()
+			if destroyed or not style or not metrics then return end
+			local m = metrics
+			local w = holder.AbsoluteSize.X > 0 and holder.AbsoluteSize.X / library.uiScale or (WIDTH - 16)
+			local hasIcon = iconObj ~= nil
+			local iconShift = hasIcon and (m.icon + 8) or 0
+			local value = (option.value ~= nil and option.value ~= "") and tostring(option.value) or nil
+			local chipW = value and (textWidth(value, 11, Enum.Font.GothamSemibold) + 16) or 0
+			local chipShift = value and (chipW + 8) or 0
+			local textX = m.padL + iconShift
+			local tw = math.max(24, math.floor(w - textX - m.padR - chipShift))
+
+			local title = (option.title ~= nil and option.title ~= "") and tostring(option.title) or nil
+			local rich = option.rich == true
+			local bodyLine = lineHeight(m.size, m.font)
+			local titleH = title and lineHeight(m.titleSize, Enum.Font.GothamBold) or 0
+			local bodyH = 0
+			if shownText ~= "" then
+				if m.wrap then
+					bodyH = textHeight(shownText, m.size, m.font, tw, rich, true)
+					if m.lines then bodyH = math.min(bodyH, m.lines * bodyLine) end
+				else
+					bodyH = bodyLine
+				end
+			end
+			local gap = (title and bodyH > 0) and 2 or 0
+			local content = titleH + gap + bodyH
+			local firstLine = title and titleH or (bodyH > 0 and bodyLine or titleH)
+			if hasIcon then content = math.max(content, m.icon) end
+			local total = m.padT + content + m.padB
+			local height = math.max(m.minH, total)
+			local top = m.padT + math.floor((height - total) / 2)
+
+			if title then
+				titleLabel.Position = UDim2.new(0, textX, 0, top)
+				titleLabel.Size = UDim2.new(0, tw, 0, titleH)
+			end
+			textLabel.Position = UDim2.new(0, textX, 0, top + titleH + gap)
+			textLabel.Size = UDim2.new(0, tw, 0, bodyH)
+
+			if iconObj then
+				iconObj.holder.AnchorPoint = Vector2.new(0, 0)
+				iconObj.holder.Position = UDim2.new(0, m.padL, 0, math.floor(top + (firstLine - m.icon) / 2 + 0.5))
+			end
+			if chip then
+				chip.Visible = value ~= nil
+				if value then
+					chip.Size = UDim2.new(0, chipW, 0, 18)
+					chip.Position = UDim2.new(1, -m.padR, 0, math.floor(top + (firstLine - 18) / 2 + 0.5))
+				end
+			end
+			if style.mode == "header" then
+				local rule = getRule()
+				local used = math.min(tw, textWidth(shownText, m.size, m.font))
+				local x0 = textX + used + 10
+				local rw = math.floor(w - x0 - m.padR - chipShift)
+				rule.Visible = shownText ~= "" and rw >= 16
+				rule.Position = UDim2.new(0, x0, 0, math.floor(top + bodyLine / 2))
+				rule.Size = UDim2.new(0, math.max(0, rw), 0, 1)
+			elseif headLine then
+				headLine.Visible = false
+			end
+			holder.Size = UDim2.new(1, 0, 0, height)
+		end
+
+		function paint()
+			if destroyed or not style then return end
+			local mode, tint = style.mode, style.tint
+			local hv, pv, fv = hoverV, pressV, flashV
+			local clk = clickable()
+			local fcol = flashColor or tint or theme.Fill
+			if mode == "callout" or mode == "card" or mode == "code" then
+				local baseT = mode == "callout" and 0.9 or (mode == "code" and 0.93 or 0.955)
+				surface.BackgroundColor3 = fv > 0.01 and (tint or theme.Fill):Lerp(fcol, c01(fv)) or (tint or theme.Fill)
+				surface.BackgroundTransparency = c01(baseT - (clk and (0.04 * hv + 0.05 * pv) or 0) - 0.22 * fv)
+				line.Color = tint or theme.Fill
+				line.Transparency = c01((tint and 0.72 or 0.9) - (clk and (tint and 0.2 or 0.1) * hv or 0) - 0.3 * fv)
+			else
+				surface.BackgroundColor3 = fv > 0.01 and fcol or theme.Fill
+				surface.BackgroundTransparency = c01(1 - (clk and (0.06 * hv + 0.04 * pv) or 0) - 0.2 * fv)
+				line.Transparency = 1
+				textLabel.TextColor3 = clk and baseText:Lerp(theme.Text, c01(hv)) or baseText
+			end
+		end
+
+		local function setIcon()
+			local m = metrics
+			local want = option.icon
+			if want == nil and style.statusIcon then want = style.statusIcon end
+			if want == false then want = nil end
+			local key = (want ~= nil and tostring(want) or "") .. ":" .. tostring(m.icon)
+			if key == iconKey then return end
+			iconKey = key
+			if iconObj then
+				iconObj.holder:Destroy()
+				iconObj = nil
+			end
+			if want ~= nil then
+				iconObj = createIcon(surface, want, m.icon, theme.SubText)
+				if iconObj then iconObj.holder.ZIndex = 3 end
+			end
+		end
+
+		local function refresh()
+			if destroyed then return end
+			style, metrics = resolve()
+			local m = metrics
+			holder.Visible = option.visible ~= false
+			setIcon()
+
+			local raw = option.text or ""
+			shownText = option.upper == true and string.upper(raw) or raw
+			textLabel.Text = shownText
+			textLabel.Font = m.font
+			textLabel.TextSize = m.size
+			textLabel.RichText = option.rich == true
+			textLabel.TextWrapped = m.wrap
+			textLabel.TextXAlignment = resolveAlign(option.align, Enum.TextXAlignment.Left)
+			textLabel.TextTruncate = (m.lines or not m.wrap) and Enum.TextTruncate.AtEnd or Enum.TextTruncate.None
+			textLabel.Visible = shownText ~= ""
+
+			local hasTitle = option.title ~= nil and option.title ~= ""
+			if hasTitle then
+				local tl = getTitle()
+				tl.Visible = true
+				tl.Text = tostring(option.title)
+				tl.TextSize = m.titleSize
+				tl.RichText = option.rich == true
+				tl.TextXAlignment = resolveAlign(option.align, Enum.TextXAlignment.Left)
+			elseif titleLabel then
+				titleLabel.Visible = false
+			end
+
+			local mode = style.mode
+			if mode == "callout" then
+				getBar().Visible = true
+				getGlow().Visible = not library.lite
+			else
+				if bar then bar.Visible = false end
+				if glow then glow.Visible = false end
+			end
+
+			local hasValue = option.value ~= nil and option.value ~= ""
+			if hasValue then
+				getChip().Visible = true
+				chipText.Text = tostring(option.value)
+			elseif chip then
+				chip.Visible = false
+			end
+
+			surface.Active = clickable()
+			applyColors()
+			layout()
+			paint()
+		end
+
+		--chữ "Copied" nhỏ hiện thoáng qua ở góc phải khi chép xong
+		local pillToken = 0
+		local function showPill(text)
+			if not pill then
+				pill = library:Create("TextLabel", {
+					Name = "Copied",
+					AnchorPoint = Vector2.new(1, 0),
+					BackgroundColor3 = theme.Text,
+					BackgroundTransparency = 1,
+					TextColor3 = onColor(theme.Text),
+					TextTransparency = 1,
+					TextSize = 11,
+					Font = Enum.Font.GothamBold,
+					ZIndex = 6,
+					Parent = surface,
+				})
+				corner(pill, 9)
+			end
+			pillToken = pillToken + 1
+			local token = pillToken
+			pill.Text = text
+			pill.Size = UDim2.new(0, textWidth(text, 11, Enum.Font.GothamBold) + 18, 0, 18)
+			pill.Position = UDim2.new(1, -8, 0, 6)
+			tween(pill, 0.15, {BackgroundTransparency = 0.08, TextTransparency = 0})
+			task.delay(1.2, function()
+				if token == pillToken and not destroyed then
+					tween(pill, 0.25, {BackgroundTransparency = 1, TextTransparency = 1})
+				end
+			end)
+		end
+
+		function ui2.flash(color)
+			if destroyed then return end
+			flashColor = typeof(color) == "Color3" and color or nil
+			ensureMotors()
+			flashM:Snap(1)
+			flashM:Goal(0)
+		end
+
+		function ui2.click()
+			if destroyed then return end
+			if option.copy then
+				local src = option.copyText
+				if src == nil then
+					src = option.rich and stripRich(option.text or "") or (option.text or "")
+				end
+				if clipboardSet(src) then
+					showPill(option.copiedText and tostring(option.copiedText) or "Copied")
+				end
+			end
+			ui2.flash(nil)
+			safeCall("label callback", option.callback, option)
+			fireListeners(option)
+		end
+
+		function ui2.refresh() refresh() end
+
+		function ui2.destroy()
+			if destroyed then return end
+			destroyed = true
+			if themeFn then offTheme(themeFn) end
+			for _, m in ipairs({hoverM, pressM, flashM}) do
+				if m then m:Destroy() end
+			end
+			holder:Destroy()
+			rawset(option, "_ui", nil)
+		end
+
+		interact(surface, function(h, d)
+			if destroyed or not clickable() then return end
+			ensureMotors()
+			hoverM:Goal(h and 1 or 0)
+			pressM:Goal(d and 1 or 0)
+		end)
+		surface.Activated:Connect(function()
+			if destroyed or not clickable() then return end
+			ui2.click()
+		end)
+		holder:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+			layout()
+		end)
+		textLabel:GetPropertyChangedSignal("TextBounds"):Connect(function()
+			if option.rich == true then layout() end --RichText: đo lại theo chữ thật sau khi vẽ
+		end)
+		attachTooltip(surface, option)
+
+		themeFn = onTheme(function()
+			if destroyed then return end
+			applyColors()
+			paint()
+		end)
+
+		refresh()
+	end
+
+
+	--[[ ============================================================================
+		NOTIFY v5  (library:Notify viết lại)
+		library:Notify("nội dung", 4)  |  library:Notify("Tiêu đề", "nội dung", 4)  |  library:Notify({
+			Title, Content (Description / Text / Message),
+			Duration = 4,                   --giây; <= 0 hoặc Persistent = true: không tự đóng
+			Type = "success" | "error" | "warning" | "info" | "loading"   (loading: vòng xoay, không tự đóng)
+			Icon = "lucide:bell" | rbxassetid | false,  IconColor = Color3,  Color = Color3 (màu nhấn riêng),
+			Progress = 0..1 (hoặc 0..100)   --thanh tiến trình thật; không có thì thanh chạy theo thời gian
+			Buttons = { {Text = "Hoàn tác", Callback = fn, Style = "primary"|"danger"|"success", Keep = false}, "Đóng" },
+			Id = "khoá",                    --cùng Id thì cập nhật toast cũ thay vì tạo thêm
+			Position = "TopRight" | "TopLeft" | "TopCenter" | "BottomRight" | "BottomLeft" | "BottomCenter",
+			Width, RichText, Sound = rbxassetid, Volume,
+			Closable = true, ClickToDismiss = true, Swipe = true, PauseOnHover = true, ShowProgress = true,
+			Callback = fn (bấm vào toast), OnClose = fn(handle, lý do)
+		})
+		Trả về handle: Close, Update({...}), SetTitle, SetContent, SetType, SetIcon, SetProgress, SetDuration,
+		Pause, Resume, Restart, IsOpen, OnClose(fn).  (handle.Close() không cần dấu ":" như bản cũ)
+		library:ClearNotifications(), library:SetNotifyPosition(pos), library.maxNotifications, library.notifyWidth.
+		Gọi Notify trước library:Init() vẫn được: toast được xếp hàng và hiện khi Init.
+	============================================================================ ]]
+
+	local TOAST_GAP = 8
+	local toastDrag --{t, input, start, moved}: toast đang bị nhấn / kéo
+
+	local function removeValue(list, value)
+		if not list then return end
+		for i = #list, 1, -1 do
+			if list[i] == value then
+				table.remove(list, i)
+				return
+			end
+		end
+	end
+
+	local function pick(info, ...)
+		for i = 1, select("#", ...) do
+			local v = info[(select(i, ...))]
+			if v ~= nil then return v end
+		end
+		return nil
+	end
+
+	local function normProgress(p)
+		if p == nil or p == false then return nil end
+		p = tonumber(p)
+		if not p then return nil end
+		if p > 1 then p = p / 100 end
+		return c01(p)
+	end
+
+	--Đọc bảng info (chấp nhận nhiều tên khoá) thành state chuẩn; chỉ trả về khoá có trong info
+	local function readInfo(info)
+		local s = {}
+		local function put(key, ...)
+			local v = pick(info, ...)
+			if v ~= nil then s[key] = v end
+		end
+		put("title", "Title", "title", "Header", "Heading")
+		put("content", "Content", "Description", "Text", "Message", "Body", "content", "description", "text", "message", "body")
+		put("duration", "Duration", "Time", "duration", "time", "Lifetime", "lifetime")
+		put("kind", "Type", "type", "Kind", "kind", "Style", "style", "Variant", "variant")
+		put("icon", "Icon", "icon")
+		put("iconColor", "IconColor", "iconColor")
+		put("color", "Color", "color", "Accent", "accent")
+		put("progress", "Progress", "progress")
+		put("buttons", "Buttons", "buttons", "Actions", "actions")
+		put("closable", "Closable", "closable", "CloseButton", "closeButton", "ShowClose")
+		put("clickToDismiss", "ClickToDismiss", "clickToDismiss", "Dismissable", "dismissable")
+		put("swipe", "Swipe", "swipe", "SwipeToDismiss")
+		put("pauseOnHover", "PauseOnHover", "pauseOnHover")
+		put("showBar", "ShowProgress", "ShowBar", "showBar", "showProgress")
+		put("rich", "RichText", "Rich", "richText", "rich")
+		put("sound", "Sound", "sound")
+		put("volume", "Volume", "volume")
+		put("id", "Id", "ID", "id", "Key", "key")
+		put("callback", "Callback", "callback", "OnClick", "onClick")
+		put("onClose", "OnClose", "onClose")
+		put("position", "Position", "position")
+		put("width", "Width", "width")
+		put("persistent", "Persistent", "persistent", "Sticky", "sticky")
+		if s.title ~= nil then s.title = tostring(s.title) end
+		if s.content ~= nil then s.content = tostring(s.content) end
+		if s.kind ~= nil then s.kind = string.lower(tostring(s.kind)) end
+		return s
+	end
+
+	local function computeDuration(st)
+		if st.persistent == true then return nil end
+		local d = tonumber(st.duration)
+		if d then
+			if d <= 0 or d == math.huge then return nil end
+			return d
+		end
+		local _, kind = statusOf(st.kind)
+		if kind == "loading" then return nil end
+		local len = #(st.title or "") + #(st.content or "")
+		return math.clamp(3 + len / 22, 4, 10)
+	end
+
+	local function notifyPositionKey(pos)
+		local p = string.lower(tostring(pos or ""))
+		p = string.gsub(p, "[%s_%-]", "")
+		local vertical = (string.find(p, "bottom") and "Bottom") or (string.find(p, "top") and "Top") or (TOUCH and "Top" or "Bottom")
+		local horizontal = (string.find(p, "left") and "Left") or (string.find(p, "center") and "Center")
+			or (string.find(p, "middle") and "Center") or "Right"
+		return vertical .. horizontal
+	end
+
+	local function toastWidth(st)
+		local w = tonumber(st and st.width) or tonumber(library.notifyWidth) or (NOTIFY_W + 20)
+		return math.floor(math.clamp(w, 200, math.max(200, screenSize().X - 24)))
+	end
+
+	--Mỗi góc màn hình một khung chứa riêng (xếp chồng bằng UIListLayout)
+	local function notifyHolderFor(key)
+		local holders = library.notifyHolders
+		if not holders then
+			holders = {}
+			library.notifyHolders = holders
+		end
+		local h = holders[key]
+		if h and h.frame and h.frame.Parent then return h end
+		local top = string.find(key, "Top") ~= nil
+		local side = string.find(key, "Left") and "left" or (string.find(key, "Center") and "center" or "right")
+		local ax = side == "right" and 1 or (side == "left" and 0 or 0.5)
+		local ox = side == "right" and -16 or (side == "left" and 16 or 0)
+		local frame = library:Create("Frame", {
+			Name = "Notifications_" .. key,
+			AnchorPoint = Vector2.new(ax, top and 0 or 1),
+			Position = UDim2.new(ax, ox, top and 0 or 1, top and 16 or -8),
+			Size = UDim2.new(0, NOTIFY_W + 20, 1, -24),
+			BackgroundTransparency = 1,
+			ZIndex = POPUP_Z + 20,
+			Parent = library.root,
+		})
+		library:Create("UIListLayout", {
+			Padding = UDim.new(0, 0),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			HorizontalAlignment = side == "right" and Enum.HorizontalAlignment.Right
+				or (side == "left" and Enum.HorizontalAlignment.Left or Enum.HorizontalAlignment.Center),
+			VerticalAlignment = top and Enum.VerticalAlignment.Top or Enum.VerticalAlignment.Bottom,
+			Parent = frame,
+		})
+		h = {frame = frame, list = {}, key = key, top = top, side = side, order = 0}
+		holders[key] = h
+		return h
+	end
+
+	local function playToastSound(id, volume)
+		pcall(function()
+			local s = Instance.new("Sound")
+			s.SoundId = type(id) == "number" and ("rbxassetid://" .. id) or tostring(id)
+			s.Volume = tonumber(volume) or 0.5
+			s.Parent = game:GetService("SoundService")
+			s:Play()
+			task.delay(8, function() s:Destroy() end)
+		end)
+	end
+
+	local function fireClosed(handle, reason)
+		local id = handle.state.id
+		if id ~= nil and library.toastIds and library.toastIds[id] == handle then
+			library.toastIds[id] = nil
+		end
+		safeCall("notify OnClose", handle.state.onClose, handle, reason)
+		local copy = {}
+		for i, fn in ipairs(handle._closeFns) do copy[i] = fn end
+		for _, fn in ipairs(copy) do safeCall("notify OnClose", fn, reason) end
+	end
+
+	local function toastTick(dt)
+		local list = library.toasts
+		if not list or #list == 0 then
+			if library.toastLoop then
+				library.toastLoop:Disconnect()
+				library.toastLoop = nil
+			end
+			return
+		end
+		dt = math.min(dt or 1 / 60, 0.1)
+		for i = #list, 1, -1 do
+			local t = list[i]
+			if t and not t.closed and not t.dead then
+				t.tick(dt)
+			end
+		end
+	end
+
+	local function startToastLoop()
+		if not library.toastLoop then
+			library.toastLoop = runService.Heartbeat:Connect(toastTick)
+		end
+	end
+
+	--Kéo / nhả toast: dùng chung một cặp sự kiện toàn cục (đăng ký một lần)
+	local function ensureToastDrag()
+		if library.toastDragBound then return end
+		library.toastDragBound = true
+		bind(inputService.InputChanged, function(input)
+			local d = toastDrag
+			if not d then return end
+			if input.UserInputType == moveInput or (input.UserInputType == touchInput and input == d.input) then
+				d.t.dragMove(input)
+			end
+		end)
+		bind(inputService.InputEnded, function(input)
+			local d = toastDrag
+			if not d or not isPress(input) then return end
+			if input.UserInputType == touchInput and input ~= d.input then return end
+			toastDrag = nil
+			d.t.dragEnd(d)
+		end)
+	end
+
+	local function buildToast(handle)
+		if handle.Closed or handle._t or not library.root then return end
+		local st = handle.state
+		local holder = notifyHolderFor(notifyPositionKey(st.position or library.notifyPosition))
+		local dirX = holder.side == "right" and 1 or (holder.side == "left" and -1 or 0)
+		local dirY = holder.side == "center" and (holder.top and -1 or 1) or 0
+		local lite = library.lite == true
+		local BTN_H = TOUCH and 32 or 28
+		local CLOSE = TOUCH and 28 or 24
+
+		local t = {nw = toastWidth(st), elapsed = 0, progShown = 0, hover = false, held = false, paused = false,
+			closed = false, dead = false, spinAngle = 0}
+		handle._t = t
+		holder.order = holder.order + 1
+		holder.frame.Size = UDim2.new(0, t.nw, 1, -24)
+
+		local tint, iconColor, iconObj, iconKey, dot = theme.Accent, theme.Text, nil, nil, nil
+		local appearV, heightV, swipeV, hoverV, closeV = 0, 0, 0, 0, 0
+		local appearM, heightM, swipeM, hoverM, closeM
+		local btns, btnRow = {}, nil
+		local barMode = "none"
+		local paint, fit
+
+		--khung
+		local wrapper = library:Create("Frame", {
+			Name = "Toast",
+			LayoutOrder = holder.order,
+			Size = UDim2.new(0, t.nw, 0, 0),
+			BackgroundTransparency = 1,
+			Parent = holder.frame,
+		})
+		local slide = library:Create("Frame", {
+			Name = "Slide",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0, 0),
+			Size = UDim2.new(1, 0, 0, 0),
+			BackgroundTransparency = 1,
+			Parent = wrapper,
+		})
+		local scale = library:Create("UIScale", {Scale = lite and 1 or 0.92, Parent = slide})
+		shadow(slide)
+		local toast = library:Create("TextButton", {
+			Name = "Card",
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundColor3 = theme.Header,
+			ClipsDescendants = true,
+			Parent = slide,
+		})
+		corner(toast, 12)
+		local line = stroke(toast, theme.Fill, 1, 0.84)
+		handle.Instance = toast
+
+		local glow = library:Create("Frame", {
+			Name = "Glow",
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundColor3 = tint,
+			BackgroundTransparency = 1,
+			Visible = not lite,
+			ZIndex = 1,
+			Parent = toast,
+		})
+		corner(glow, 12)
+		library:Create("UIGradient", {
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.84),
+				NumberSequenceKeypoint.new(0.6, 1),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+			Parent = glow,
+		})
+
+		local badge = library:Create("Frame", {
+			Name = "Badge",
+			Position = UDim2.new(0, 14, 0, 14),
+			Size = UDim2.new(0, 28, 0, 28),
+			BackgroundColor3 = tint,
+			BackgroundTransparency = 0.84,
+			Visible = false,
+			ZIndex = 2,
+			Parent = toast,
+		})
+		library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = badge})
+		dot = library:Create("Frame", {
+			Name = "Dot",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			Size = UDim2.new(0, 8, 0, 8),
+			BackgroundColor3 = tint,
+			Visible = false,
+			ZIndex = 3,
+			Parent = badge,
+		})
+		library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = dot})
+
+		local titleLabel = library:Create("TextLabel", {
+			Name = "Title",
+			BackgroundTransparency = 1,
+			TextSize = 13,
+			Font = Enum.Font.GothamBold,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			ZIndex = 3,
+			Parent = toast,
+		})
+		local contentLabel = library:Create("TextLabel", {
+			Name = "Content",
+			BackgroundTransparency = 1,
+			TextSize = 12,
+			TextWrapped = true,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			ZIndex = 3,
+			Parent = toast,
+		})
+
+		local closeBtn = library:Create("TextButton", {
+			Name = "Close",
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -8, 0, 8),
+			Size = UDim2.new(0, CLOSE, 0, CLOSE),
+			BackgroundColor3 = theme.Fill,
+			BackgroundTransparency = 1,
+			ZIndex = 4,
+			Parent = toast,
+		})
+		corner(closeBtn, CLOSE / 2)
+		local closeGlyph = glyph(closeBtn, {"lucide:x"}, "x", 13, theme.SubText)
+
+		local track = library:Create("Frame", {
+			Name = "Track",
+			Position = UDim2.new(0, 14, 1, -13),
+			Size = UDim2.new(1, -28, 0, 3),
+			BackgroundColor3 = theme.Fill,
+			BackgroundTransparency = 0.92,
+			ClipsDescendants = true,
+			Visible = false,
+			ZIndex = 2,
+			Parent = toast,
+		})
+		corner(track, 2)
+		local fill = library:Create("Frame", {
+			Name = "Fill",
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundColor3 = tint,
+			ZIndex = 3,
+			Parent = track,
+		})
+		corner(fill, 2)
+
+		local function overControl(pos)
+			if closeBtn.Visible and insideObj(closeBtn, pos) then return true end
+			for _, b in ipairs(btns) do
+				if insideObj(b.btn, pos) then return true end
+			end
+			return false
+		end
+
+		--Vẽ lại theo các giá trị lò xo (xuất hiện, chiều cao, vuốt, hover)
+		function paint()
+			if t.dead then return end
+			local W = t.nw
+			local appear = appearV
+			local o = c01(appear) * (1 - c01(math.abs(swipeV) / (W * 0.85)))
+			local function T(base) return c01(1 - (1 - base) * o) end
+			local out = t.swiped and 0 or (1 - appear)
+			local h = math.max(0, heightV - TOAST_GAP)
+
+			wrapper.Size = UDim2.new(0, W, 0, math.floor(heightV + 0.5))
+			slide.Size = UDim2.new(1, 0, 0, h)
+			slide.Position = UDim2.new(0.5, dirX * out * (W + 24) + swipeV, 0, h / 2 + dirY * out * 48)
+			scale.Scale = lite and 1 or mix(0.92, 1, c01(appear))
+
+			toast.BackgroundTransparency = T(0.03)
+			line.Color = tint:Lerp(theme.Fill, 0.5)
+			line.Transparency = T(mix(0.84, 0.6, hoverV))
+			glow.BackgroundColor3 = tint
+			glow.BackgroundTransparency = c01(1 - o)
+			badge.BackgroundColor3 = tint
+			badge.BackgroundTransparency = T(0.84)
+			dot.BackgroundColor3 = tint
+			dot.BackgroundTransparency = T(0)
+			setIconTransparency(iconObj, T(0))
+			titleLabel.TextTransparency = T(0)
+			contentLabel.TextTransparency = T(0.04)
+
+			closeBtn.BackgroundTransparency = T(mix(1, 0.88, closeV))
+			closeGlyph.paint(theme.SubText:Lerp(theme.Text, closeV))
+			closeGlyph.fade(T(mix(TOUCH and 0.2 or mix(0.65, 0.25, hoverV), 0, closeV)))
+
+			track.BackgroundTransparency = T(0.92)
+			fill.BackgroundColor3 = tint
+			fill.BackgroundTransparency = T(0.05)
+			for _, b in ipairs(btns) do b.paint(T) end
+		end
+
+		--Nút hành động
+		local function destroyButtons()
+			for _, b in ipairs(btns) do b.destroy() end
+			btns = {}
+			if btnRow then
+				btnRow:Destroy()
+				btnRow = nil
+			end
+		end
+
+		local function makeButtons(list)
+			destroyButtons()
+			if type(list) ~= "table" or #list == 0 then return end
+			btnRow = library:Create("Frame", {Name = "Actions", BackgroundTransparency = 1, ZIndex = 3, Parent = toast})
+			for _, spec in ipairs(list) do
+				if type(spec) == "string" or type(spec) == "number" then spec = {Text = tostring(spec)} end
+				if type(spec) == "table" then
+					local b = {hoverV = 0, down = false}
+					local text = tostring(pick(spec, "Text", "text", "Label", "label", "Title", "title") or "OK")
+					local styleName = string.lower(tostring(pick(spec, "Style", "style", "Variant", "variant") or "default"))
+					local color = pick(spec, "Color", "color")
+					if typeof(color) ~= "Color3" then
+						color = (styleName == "danger" or styleName == "error") and library.themes.Crimson
+							or (styleName == "success" and library.themes.Emerald) or nil
+					end
+					local solid = styleName == "primary" or styleName == "solid"
+					if solid and not color then color = tint end
+					local callback = pick(spec, "Callback", "callback", "OnClick", "onClick")
+					local keep = pick(spec, "Keep", "keep", "KeepOpen", "keepOpen") == true
+
+					b.btn = library:Create("TextButton", {
+						Size = UDim2.new(0, 60, 1, 0),
+						BackgroundColor3 = color or theme.Fill,
+						ZIndex = 3,
+						Parent = btnRow,
+					})
+					corner(b.btn, 7)
+					local bline = stroke(b.btn, color or theme.Fill, 1, 0.9)
+					local blabel = library:Create("TextLabel", {
+						Size = UDim2.new(1, 0, 1, 0),
+						BackgroundTransparency = 1,
+						Text = text,
+						TextSize = 12,
+						Font = Enum.Font.GothamSemibold,
+						TextTruncate = Enum.TextTruncate.AtEnd,
+						ZIndex = 4,
+						Parent = b.btn,
+					})
+					b.tw = textWidth(text, 12, Enum.Font.GothamSemibold)
+					local onKey = color and onColor(color) or theme.Text
+
+					b.paint = function(T)
+						local hv = b.hoverV
+						if solid then
+							b.btn.BackgroundTransparency = T(mix(0, 0.14, hv) + (b.down and 0.12 or 0))
+							bline.Transparency = 1
+							blabel.TextColor3 = onKey
+						elseif color then
+							b.btn.BackgroundTransparency = T(mix(0.88, 0.8, hv))
+							bline.Transparency = T(mix(0.6, 0.35, hv))
+							blabel.TextColor3 = color:Lerp(Color3.new(1, 1, 1), 0.3)
+						else
+							b.btn.BackgroundTransparency = T(mix(0.93, 0.86, hv) - (b.down and 0.04 or 0))
+							bline.Transparency = T(mix(0.9, 0.72, hv))
+							blabel.TextColor3 = theme.Text
+						end
+						blabel.TextTransparency = T(0)
+					end
+					b.hoverM = motor(0, function(v) b.hoverV = v; paint() end, 22, 1)
+					interact(b.btn, function(h, d)
+						b.down = d
+						b.hoverM:Goal(h and 1 or 0)
+						paint()
+					end)
+					b.btn.Activated:Connect(function()
+						if t.closed then return end
+						safeCall("notify button", callback, handle)
+						if not keep then t.close("button") end
+					end)
+					b.destroy = function()
+						b.hoverM:Destroy()
+					end
+					table.insert(btns, b)
+				end
+			end
+			if #btns == 0 then
+				btnRow:Destroy()
+				btnRow = nil
+			end
+		end
+
+		function fit()
+			if t.dead then return end
+			local W = t.nw
+			local hasBadge = badge.Visible
+			local leftX = 14 + (hasBadge and 40 or 0)
+			local rightPad = closeBtn.Visible and (CLOSE + 16) or 14
+			local tw = math.max(60, W - leftX - rightPad)
+			local hasTitle, hasBody = titleLabel.Visible, contentLabel.Visible
+			local bodySize = hasTitle and 12 or 13
+			contentLabel.TextSize = bodySize
+			contentLabel.Font = Enum.Font.GothamMedium
+			local titleH = hasTitle and 18 or 0
+			local bodyH = hasBody and textHeight(contentLabel.Text, bodySize, Enum.Font.GothamMedium, tw, st.rich == true, true) or 0
+			local gap = (hasTitle and hasBody) and 3 or 0
+			local block = titleH + gap + bodyH
+			local blockH = math.max(block, hasBadge and 28 or 0)
+			local top = 14
+			local textTop = top + math.floor((blockH - block) / 2)
+
+			titleLabel.Position = UDim2.new(0, leftX, 0, textTop)
+			titleLabel.Size = UDim2.new(0, tw, 0, titleH)
+			contentLabel.Position = UDim2.new(0, leftX, 0, textTop + titleH + gap)
+			contentLabel.Size = UDim2.new(0, tw, 0, bodyH)
+
+			local bottom = top + blockH
+			if btnRow and #btns > 0 then
+				local rowY = bottom + 10
+				local avail = W - leftX - 14
+				local gapB = 6
+				local sum = 0
+				for _, b in ipairs(btns) do
+					b.w = math.max(56, b.tw + 24)
+					sum = sum + b.w
+				end
+				local gaps = gapB * (#btns - 1)
+				local k = (sum + gaps) > avail and ((avail - gaps) / sum) or 1
+				local x = 0
+				for _, b in ipairs(btns) do
+					local bw = math.max(24, math.floor(b.w * k))
+					b.btn.Position = UDim2.new(0, x, 0, 0)
+					b.btn.Size = UDim2.new(0, bw, 1, 0)
+					x = x + bw + gapB
+				end
+				btnRow.Position = UDim2.new(0, leftX, 0, rowY)
+				btnRow.Size = UDim2.new(0, avail, 0, BTN_H)
+				bottom = rowY + BTN_H
+			end
+			local total = math.max(48, bottom + (track.Visible and 22 or 14))
+			t.h = total
+			local goal = total + TOAST_GAP
+			if t.first then
+				t.first = false
+				heightM:Snap(goal)
+			else
+				heightM:Goal(goal)
+			end
+		end
+
+		--Áp state (title, content, type, icon, ...) lên giao diện; gọi lại được bất cứ lúc nào (Update)
+		local function refresh()
+			if t.dead then return end
+			st = handle.state
+			local def, name = statusOf(st.kind)
+			t.kindName = name
+			tint = typeof(st.color) == "Color3" and st.color or ((def and def[1]) or theme.Accent)
+			local spec = st.icon
+			if spec == nil and def then spec = def[2] end
+			if spec == false then spec = nil end
+			iconColor = typeof(st.iconColor) == "Color3" and st.iconColor or tint
+
+			local key = spec ~= nil and tostring(spec) or ""
+			if key ~= iconKey then
+				iconKey = key
+				if iconObj then
+					iconObj.holder:Destroy()
+					iconObj = nil
+				end
+				if spec ~= nil then
+					iconObj = createIcon(badge, spec, 16, iconColor)
+					if iconObj then iconObj.holder.ZIndex = 3 end
+				end
+			end
+			paintIcon(iconObj, iconColor)
+			t.spin = name == "loading" and st.icon == nil and iconObj ~= nil
+			if not t.spin and iconObj then iconObj.holder.Rotation = 0 end
+			dot.Visible = iconObj == nil and spec ~= nil
+			badge.Visible = iconObj ~= nil or dot.Visible
+
+			local rich = st.rich == true
+			local title = (st.title ~= nil and st.title ~= "") and st.title or nil
+			local content = (st.content ~= nil and st.content ~= "") and st.content or nil
+			titleLabel.Visible = title ~= nil
+			titleLabel.Text = title or ""
+			titleLabel.RichText = rich
+			titleLabel.TextColor3 = theme.Text
+			contentLabel.Visible = content ~= nil
+			contentLabel.Text = content or ""
+			contentLabel.RichText = rich
+			contentLabel.TextColor3 = title and theme.Dim or theme.Text
+
+			t.duration = computeDuration(st)
+			t.progTarget = normProgress(st.progress)
+			if t.progTarget ~= nil then
+				barMode = "progress"
+			elseif t.duration then
+				barMode = "timer"
+			elseif name == "loading" then
+				barMode = "loading"
+			else
+				barMode = "none"
+			end
+			if st.showBar == false then barMode = "none" end
+			track.Visible = barMode ~= "none"
+			if barMode ~= "loading" then fill.Position = UDim2.new(0, 0, 0, 0) end
+			if barMode == "progress" and t.progShown == 0 and t.progTarget and t.progTarget > 0 and t.first then
+				t.progShown = t.progTarget
+			end
+
+			closeBtn.Visible = st.closable ~= false
+			if t.btnSrc ~= st.buttons then
+				t.btnSrc = st.buttons
+				makeButtons(st.buttons)
+			end
+			fit()
+			paint()
+		end
+		t.refresh = function()
+			t.elapsed = 0
+			refresh()
+		end
+
+		--Dọn dẹp / đóng
+		function t.destroy()
+			if t.dead then return end
+			t.dead = true
+			for _, m in ipairs({appearM, heightM, swipeM, hoverM, closeM}) do
+				if m then m:Destroy() end
+			end
+			destroyButtons()
+			wrapper:Destroy()
+			removeValue(holder.list, t)
+			removeValue(library.toasts, t)
+			handle._t = nil
+		end
+
+		function t.close(reason, swipeDir)
+			if t.closed then return end
+			t.closed = true
+			t.held = false
+			handle.Closed = true
+			removeValue(holder.list, t)
+			removeValue(library.toasts, t)
+			if toastDrag and toastDrag.t == t then toastDrag = nil end
+			if swipeDir then
+				t.swiped = true
+				swipeM:Goal(swipeDir * (t.nw + 80))
+			end
+			appearM.w, appearM.d = 18, 1
+			appearM:Goal(0)
+			fireClosed(handle, reason or "api")
+			task.delay(0.16, function()
+				if not t.dead then
+					heightM.w, heightM.d = 16, 1
+					heightM:Goal(0)
+				end
+			end)
+			task.delay(0.6, t.destroy)
+		end
+
+		function t.click()
+			safeCall("notify callback", st.callback, handle)
+			if st.clickToDismiss ~= false then t.close("click") end
+		end
+
+		function t.tick(dt)
+			if t.spin and iconObj then
+				t.spinAngle = (t.spinAngle + dt * 420) % 360
+				iconObj.holder.Rotation = t.spinAngle
+			end
+			local paused = t.paused or t.held or (t.hover and st.pauseOnHover ~= false)
+			if t.duration and not paused then
+				t.elapsed = t.elapsed + dt
+				if t.elapsed >= t.duration then
+					t.close("timeout")
+					return
+				end
+			end
+			if barMode == "timer" then
+				fill.Size = UDim2.new(1 - c01(t.elapsed / t.duration), 0, 1, 0)
+			elseif barMode == "progress" then
+				local target = t.progTarget or 0
+				t.progShown = t.progShown + (target - t.progShown) * c01(dt * 12)
+				fill.Size = UDim2.new(c01(t.progShown), 0, 1, 0)
+			elseif barMode == "loading" then
+				fill.Size = UDim2.new(0.35, 0, 1, 0)
+				fill.Position = UDim2.new((os.clock() * 0.8) % 1.5 - 0.35, 0, 0, 0)
+			end
+		end
+
+		function t.dragMove(input)
+			local d = toastDrag
+			if not d or d.t ~= t or t.closed then return end
+			local delta = (input.Position - d.start) / library.uiScale
+			if not d.moved and (math.abs(delta.X) > 8 or math.abs(delta.Y) > 8) then d.moved = true end
+			if d.moved and st.swipe ~= false then
+				local dx = delta.X
+				if dirX ~= 0 and dx * dirX < 0 then dx = dx * 0.25 end --kéo ngược chiều: có lực cản
+				swipeM:Snap(dx)
+			end
+		end
+
+		function t.dragEnd(d)
+			t.held = false
+			if t.closed then return end
+			if d.moved then
+				if st.swipe ~= false and math.abs(swipeV) > t.nw * 0.3 then
+					t.close("swipe", swipeV > 0 and 1 or -1)
+				else
+					swipeM:Goal(0)
+				end
+			else
+				t.click()
+			end
+		end
+
+		function t.resize()
+			if t.dead then return end
+			t.nw = toastWidth(st)
+			if not t.closed then holder.frame.Size = UDim2.new(0, t.nw, 1, -24) end
+			fit()
+			paint()
+		end
+
+		--Lò xo (tạo sau khi paint đã sẵn sàng)
+		appearM = motor(0, function(v) appearV = v; paint() end, 14, 0.85)
+		heightM = motor(0, function(v) heightV = v; paint() end, 16, 1)
+		swipeM = motor(0, function(v) swipeV = v; paint() end, 18, 0.9)
+		hoverM = motor(0, function(v) hoverV = v; paint() end, 20, 1)
+		closeM = motor(0, function(v) closeV = v; paint() end, 22, 1)
+		t.first = true
+
+		toast.MouseEnter:Connect(function()
+			if TOUCH or t.closed then return end
+			t.hover = true
+			hoverM:Goal(1)
+		end)
+		toast.MouseLeave:Connect(function()
+			if TOUCH then return end
+			t.hover = false
+			hoverM:Goal(0)
+		end)
+		toast.InputBegan:Connect(function(input)
+			if t.closed or not isPress(input) then return end
+			if overControl(input.Position) then return end
+			t.held = true
+			toastDrag = {t = t, input = input, start = input.Position, moved = false}
+			ensureToastDrag()
+		end)
+		interact(closeBtn, function(h)
+			closeM:Goal(h and 1 or 0)
+		end)
+		closeBtn.Activated:Connect(function()
+			t.close("close")
+		end)
+
+		--đăng ký + giới hạn số toast cùng lúc
+		library.toasts = library.toasts or {}
+		table.insert(holder.list, t)
+		table.insert(library.toasts, t)
+		startToastLoop()
+
+		refresh()
+		appearM:Goal(1)
+		if st.sound ~= nil and st.sound ~= false then playToastSound(st.sound, st.volume) end
+
+		local maxN = tonumber(library.maxNotifications) or (TOUCH and 3 or 6)
+		while #holder.list > maxN do
+			local victim
+			for _, other in ipairs(holder.list) do
+				if other ~= t and other.duration ~= nil then
+					victim = other
+					break
+				end
+			end
+			victim = victim or holder.list[1]
+			if not victim or victim == t then break end
+			victim.close("limit")
+		end
+	end
+
+	local function newToastHandle(state)
+		local h = {Closed = false, state = state, _closeFns = {}}
+
+		--Close() dùng được cả "h:Close()" lẫn "h.Close()"
+		h.Close = function(a, b)
+			local reason = (a == h) and b or a
+			if h.Closed then return end
+			if h._t then
+				h._t.close(type(reason) == "string" and reason or "api")
+			else
+				h.Closed = true
+				fireClosed(h, "api")
+			end
+		end
+		local function apply(self)
+			if self._t then self._t.refresh() end
+			return self
+		end
+		function h:Update(info)
+			if type(info) ~= "table" then info = {Content = tostring(info)} end
+			for k, v in pairs(readInfo(info)) do self.state[k] = v end
+			return apply(self)
+		end
+		function h:SetTitle(v) self.state.title = v ~= nil and tostring(v) or ""; return apply(self) end
+		function h:SetContent(v) self.state.content = v ~= nil and tostring(v) or ""; return apply(self) end
+		function h:SetType(v)
+			self.state.kind = v ~= nil and string.lower(tostring(v)) or "default"
+			self.state.icon = nil
+			return apply(self)
+		end
+		function h:SetIcon(v) self.state.icon = v; return apply(self) end
+		function h:SetProgress(v) self.state.progress = v == nil and false or v; return apply(self) end
+		function h:SetDuration(v) self.state.duration = v; self.state.persistent = nil; return apply(self) end
+		function h:Pause() if self._t then self._t.paused = true end return self end
+		function h:Resume() if self._t then self._t.paused = false end return self end
+		function h:Restart() if self._t then self._t.elapsed = 0 end return self end
+		function h:IsOpen() return not self.Closed end
+		function h:OnClose(fn)
+			if typeof(fn) ~= "function" then return {Disconnect = function() end} end
+			table.insert(self._closeFns, fn)
+			return {Disconnect = function() removeValue(self._closeFns, fn) end}
+		end
+		return h
+	end
+
+	function library:Notify(info, duration, extra)
+		if type(info) == "string" or type(info) == "number" then
+			if type(duration) == "string" then
+				info = {Title = tostring(info), Content = duration, Duration = extra}
+			else
+				info = {Content = tostring(info), Duration = duration}
+			end
+		elseif type(info) ~= "table" then
+			info = {Content = tostring(info), Duration = duration}
+		end
+
+		local handle = rawget(info, "_handle") --toast xếp hàng trước Init đã có sẵn handle
+		if not handle then
+			local copy = {}
+			for k, v in pairs(info) do copy[k] = v end
+			if duration ~= nil and type(info) == "table" and pick(copy, "Duration", "Time", "duration", "time") == nil
+				and type(duration) == "number" then
+				copy.Duration = duration
+			end
+			local state = readInfo(copy)
+			if state.id ~= nil then
+				local old = self.toastIds and self.toastIds[state.id]
+				if old and not old.Closed then
+					for k, v in pairs(state) do old.state[k] = v end
+					if old._t then old._t.refresh() end
+					return old
+				end
+			end
+			handle = newToastHandle(state)
+			if state.id ~= nil then
+				self.toastIds = self.toastIds or {}
+				self.toastIds[state.id] = handle
+			end
+		end
+
+		if not self.root then
+			self.pendingNotify = self.pendingNotify or {}
+			table.insert(self.pendingNotify, {_handle = handle})
+			return handle
+		end
+		if not handle.Closed then buildToast(handle) end
+		return handle
+	end
+
+	function library:SetNotifyPosition(pos)
+		self.notifyPosition = pos
+	end
+
+	function library:ClearNotifications()
+		local list = {}
+		for i, t in ipairs(self.toasts or {}) do list[i] = t end
+		for _, t in ipairs(list) do t.close("clear") end
+		for _, item in ipairs(self.pendingNotify or {}) do
+			if item._handle and not item._handle.Closed then
+				item._handle.Closed = true
+				fireClosed(item._handle, "clear")
+			end
+		end
+		self.pendingNotify = nil
+	end
+
+	--Bề rộng toast / vị trí theo màn hình mới (gọi từ Relayout)
+	function library:_refreshNotify()
+		for _, t in ipairs(self.toasts or {}) do
+			if t.resize then t.resize() end
+		end
+	end
+
+
+	return {create = createLabel, api = labelApi, normalize = normalizeLabel}
+end)()
+
 local function loadOptions(option, holder)
 	for _, newOption in next, option.options do
 		if newOption.type == "label" then
-			createLabel(newOption, option)
+			labelKit.create(newOption, option)
 		elseif newOption.type == "divider" then
 			createDivider(newOption, option)
 		elseif newOption.type == "toggle" then
@@ -7474,13 +9121,26 @@ local function loadOptions(option, holder)
 end
 
 local function getFnctions(parent)
-	function parent:AddLabel(option)
-		option = typeof(option) == "table" and option or {}
+	--AddLabel("chữ") | AddLabel("chữ", {style = "info", ...}) | AddLabel({text, title, style, icon, value, color, rich, copy, callback, ...})
+	--Xem mô tả đầy đủ ở khối LABEL v5. Gọi sau library:Init() thì label hiện ngay.
+	function parent:AddLabel(option, extra)
+		if type(option) == "string" or type(option) == "number" then
+			local text = tostring(option)
+			option = type(extra) == "table" and extra or {}
+			if option.text == nil and option.Text == nil then option.text = text end
+		elseif typeof(option) ~= "table" then
+			option = {}
+		end
+		labelKit.normalize(option)
 		option.icon = option.icon or option.Icon
-		option.text = tostring(option.text)
+		option.Icon = nil
 		option.type = "label"
 		option.position = #self.options
 		table.insert(self.options, option)
+		labelKit.api(option)
+		if self.content and library.base then
+			labelKit.create(option, self)
+		end
 
 		return option
 	end
@@ -7649,166 +9309,7 @@ function library:CreateWindow(title, icon)
 	return window
 end
 
---Thông báo góc phải dưới
-function library:Notify(info, duration)
-	if type(info) ~= "table" then
-		info = {Content = tostring(info), Duration = duration}
-	end
-	if not self.root then
-		self.pendingNotify = self.pendingNotify or {}
-		table.insert(self.pendingNotify, info)
-		return
-	end
-
-	local title = info.Title or info.title
-	local content = info.Content or info.Description or info.Text or info.content or ""
-	local lifetime = tonumber(info.Duration or info.Time or info.duration) or 4
-
-	--icon thông báo: info.Icon, hoặc info.Type = "success" | "error" | "warning" | "info"
-	local kinds = {
-		success = {{"lucide:circle-check", "lucide:check-circle"}, Color3.fromRGB(46, 204, 133)},
-		error = {{"lucide:circle-x", "lucide:x-circle"}, Color3.fromRGB(255, 65, 65)},
-		warning = {{"lucide:triangle-alert", "lucide:alert-triangle"}, Color3.fromRGB(255, 190, 70)},
-		info = {{"lucide:info"}, theme.Text},
-	}
-	local preset = kinds[string.lower(tostring(info.Type or info.type or ""))]
-	local iconName = resolveIcon(info.Icon or info.icon or (preset and preset[1]))
-	local iconColor = info.IconColor or info.iconColor or (preset and preset[2]) or theme.Text
-	local iconShift = iconName and 28 or 0
-
-	--bề rộng thông báo co theo màn hình; cảm ứng đặt ở trên để khỏi đè lên nút nhảy / điều khiển
-	local nw = math.max(180, math.min(NOTIFY_W, screenSize().X - 24))
-	if not self.notifyHolder then
-		local pos = tostring(self.notifyPosition or (TOUCH and "TopRight" or "BottomRight"))
-		local atTop = string.find(pos, "Top") ~= nil
-		self.notifyHolder = library:Create("Frame", {
-			Name = "Notifications",
-			AnchorPoint = Vector2.new(1, atTop and 0 or 1),
-			Position = atTop and UDim2.new(1, -16, 0, 16) or UDim2.new(1, -16, 1, -16),
-			Size = UDim2.new(0, nw, 1, -32),
-			BackgroundTransparency = 1,
-			ZIndex = POPUP_Z + 20,
-			Parent = self.root
-		})
-		library:Create("UIListLayout", {
-			Padding = UDim.new(0, 8),
-			SortOrder = Enum.SortOrder.LayoutOrder,
-			VerticalAlignment = atTop and Enum.VerticalAlignment.Top or Enum.VerticalAlignment.Bottom,
-			Parent = self.notifyHolder
-		})
-		self.notifyCount = 0
-		self.activeToasts = {}
-	end
-	self.notifyHolder.Size = UDim2.new(0, nw, 1, -32)
-	self.notifyCount = self.notifyCount + 1
-
-	local innerW = nw - 32 - iconShift
-	local titleH = title and 18 or 0
-	local contentH = content ~= "" and textService:GetTextSize(content, 12, Enum.Font.GothamMedium, Vector2.new(innerW, 1000)).Y or 0
-	local gap = (title and content ~= "") and 3 or 0
-	local height = 16 + titleH + gap + contentH + 16 + 3
-
-	local wrapper = library:Create("Frame", {
-		LayoutOrder = self.notifyCount,
-		Size = UDim2.new(1, 0, 0, height),
-		BackgroundTransparency = 1,
-		Parent = self.notifyHolder
-	})
-	local slide = library:Create("Frame", {
-		Position = UDim2.new(0, 340, 0, 0),
-		Size = UDim2.new(1, 0, 1, 0),
-		BackgroundTransparency = 1,
-		Parent = wrapper
-	})
-	shadow(slide)
-	local toast = library:Create("TextButton", {
-		Size = UDim2.new(1, 0, 1, 0),
-		BackgroundColor3 = theme.Header,
-		ClipsDescendants = true,
-		Parent = slide
-	})
-	corner(toast, 10)
-	stroke(toast, theme.Fill, 1, 0.86)
-
-	local y = 14
-	if title then
-		library:Create("TextLabel", {
-			Position = UDim2.new(0, 16 + iconShift, 0, y),
-			Size = UDim2.new(1, -32 - iconShift, 0, 18),
-			BackgroundTransparency = 1,
-			Text = tostring(title),
-			TextSize = 13,
-			Font = Enum.Font.GothamBold,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextTruncate = Enum.TextTruncate.AtEnd,
-			Parent = toast
-		})
-		y = y + titleH + gap
-	end
-	if content ~= "" then
-		library:Create("TextLabel", {
-			Position = UDim2.new(0, 16 + iconShift, 0, y),
-			Size = UDim2.new(1, -32 - iconShift, 0, contentH),
-			BackgroundTransparency = 1,
-			Text = tostring(content),
-			TextSize = 12,
-			TextColor3 = theme.Dim,
-			TextWrapped = true,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextYAlignment = Enum.TextYAlignment.Top,
-			Parent = toast
-		})
-	end
-
-	if iconName then
-		local notifyIcon = createIcon(toast, iconName, title and 18 or 16, iconColor)
-		if notifyIcon then
-			notifyIcon.holder.AnchorPoint = Vector2.new(0, 0)
-			notifyIcon.holder.Position = UDim2.new(0, 16, 0, title and 14 or 13)
-		end
-	end
-
-	--thanh thời gian chạy ngắn dần
-	local bar = library:Create("Frame", {
-		Position = UDim2.new(0, 16, 1, -7),
-		Size = UDim2.new(1, -32, 0, 2),
-		BackgroundColor3 = theme.Accent,
-		BackgroundTransparency = 0.25,
-		Parent = toast
-	})
-	corner(bar, 1)
-
-	local closed = false
-	local slideM
-	local function dismiss()
-		if closed then return end
-		closed = true
-		for i, fn in ipairs(self.activeToasts or {}) do
-			if fn == dismiss then
-				table.remove(self.activeToasts, i)
-				break
-			end
-		end
-		slideM:Goal(340)
-		task.delay(0.45, function()
-			wrapper:Destroy()
-		end)
-	end
-	slideM = motor(340, function(v) slide.Position = UDim2.new(0, v, 0, 0) end, 14, 0.85)
-	slideM:Goal(0)
-	tween(bar, lifetime, {Size = UDim2.new(0, 0, 0, 2)}, Enum.EasingStyle.Linear)
-	task.delay(lifetime, dismiss)
-	toast.Activated:Connect(dismiss)
-
-	--giới hạn số thông báo hiện cùng lúc (màn hình nhỏ thì ít hơn)
-	local list = self.activeToasts
-	list[#list + 1] = dismiss
-	while #list > (TOUCH and 3 or 6) do
-		table.remove(list, 1)()
-	end
-
-	return {Close = dismiss}
-end
+--Thông báo: library:Notify được định nghĩa trong khối NOTIFY v5 (phía trên, cạnh AddLabel)
 
 --Nút tròn bật / tắt UI trên điện thoại (kéo được)
 local function clampMobileButton()
@@ -7928,6 +9429,9 @@ function library:Relayout()
 	end
 	clampMobileButton()
 	avoidKeyboard()
+	if self._refreshNotify then
+		pcall(self._refreshNotify, self)
+	end
 end
 
 --Xếp lại toàn bộ window theo vị trí mặc định (bỏ vị trí người dùng đã kéo)
@@ -8127,6 +9631,13 @@ function library:Destroy()
 	tipState.frame, tipState.label = nil, nil
 	self.base, self.root, self.scaleObj, self.origin = nil, nil, nil, nil
 	self.mobileGui, self.notifyHolder, self.activePopup = nil, nil, nil
+	if self.toastLoop then
+		pcall(function()
+			self.toastLoop:Disconnect()
+		end)
+	end
+	self.toastLoop, self.toastDragBound = nil, nil
+	self.notifyHolders, self.toasts, self.toastIds, self.pendingNotify = nil, nil, nil, nil
 end
 
 --Đóng popup khi bấm ra ngoài

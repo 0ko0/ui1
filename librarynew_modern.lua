@@ -7536,7 +7536,7 @@ local labelKit = (function()
 		Align = "align", Alignment = "align", alignment = "align",
 		Rich = "rich", RichText = "rich", richText = "rich", Wrap = "wrap", MaxLines = "maxLines",
 		Copy = "copy", Copyable = "copy", copyable = "copy", CopyText = "copyText", CopiedText = "copiedText",
-		Upper = "upper", Visible = "visible", Callback = "callback", OnClick = "callback", onClick = "callback",
+		Upper = "upper", Visible = "visible", Disabled = "disabled", Callback = "callback", OnClick = "callback", onClick = "callback",
 	}
 
 	local function normalizeLabel(option)
@@ -7557,21 +7557,22 @@ local labelKit = (function()
 		option.copy = option.copy == true
 		option.rich = option.rich == true
 		option.visible = option.visible ~= false
+		option.disabled = option.disabled == true
 		if typeof(option.callback) ~= "function" then option.callback = nil end
 	end
 
 	local LABEL_KEYS = {
 		text = true, title = true, value = true, valueColor = true, color = true, icon = true, style = true,
 		tooltip = true, size = true, font = true, align = true, rich = true, wrap = true, maxLines = true,
-		copy = true, copyText = true, copiedText = true, upper = true, visible = true, callback = true,
+		copy = true, copyText = true, copiedText = true, upper = true, visible = true, disabled = true, callback = true,
 	}
 	local LABEL_PROXY = {
 		Text = "SetText", Title = "SetTitle", Value = "SetValue", Color = "SetColor", Icon = "SetIcon",
-		Style = "SetStyle", Tooltip = "SetTooltip", Visible = "SetVisible",
+		Style = "SetStyle", Tooltip = "SetTooltip", Visible = "SetVisible", Disabled = "SetDisabled",
 	}
 	local LABEL_READ = {
 		Text = "text", Title = "title", Value = "value", Color = "color", Icon = "icon",
-		Style = "style", Tooltip = "tooltip", Visible = "visible",
+		Style = "style", Tooltip = "tooltip", Visible = "visible", Disabled = "disabled",
 	}
 
 	local function labelApi(option)
@@ -7654,6 +7655,21 @@ local labelKit = (function()
 			return self
 		end
 		function option:IsVisible() return self.visible ~= false end
+		function option:Show() return self:SetVisible(true) end
+		function option:Hide() return self:SetVisible(false) end
+		function option:Toggle() return self:SetVisible(self.visible == false) end
+		--vô hiệu hoá: mờ đi và không bấm được (Click() bằng code vẫn chạy, giống Button)
+		function option:SetDisabled(state)
+			self.disabled = state and true or false
+			return poke(self)
+		end
+		function option:IsDisabled() return self.disabled == true end
+		function option:GetValue() return self.value end
+		function option:GetColor() return self.color end
+		function option:GetStyle() return self.style or "default" end
+		function option:GetIcon() return self.icon end
+		function option:GetTooltip() return self.tooltip end
+		function option:IsCopyable() return self.copy == true end
 		function option:Update(patch)
 			if type(patch) ~= "table" then return self end
 			local copy = {}
@@ -7829,6 +7845,7 @@ local labelKit = (function()
 		end
 
 		local function clickable()
+			if option.disabled == true then return false end
 			return typeof(option.callback) == "function"
 				or (option.listeners ~= nil and #option.listeners > 0)
 				or option.copy == true
@@ -7932,10 +7949,16 @@ local labelKit = (function()
 				pill.BackgroundColor3 = theme.Text
 				pill.TextColor3 = onColor(theme.Text)
 			end
+			--vô hiệu hoá: làm mờ chữ / icon / badge
+			local dim = option.disabled == true and 0.55 or 0
+			textLabel.TextTransparency = dim
+			if titleLabel then titleLabel.TextTransparency = dim end
+			setIconTransparency(iconObj, dim)
+			if chipText then chipText.TextTransparency = dim end
 		end
 
 		local function layout()
-			if destroyed or not style or not metrics then return end
+			if destroyed or not style or not metrics or shownText == nil then return end
 			local m = metrics
 			local w = holder.AbsoluteSize.X > 0 and holder.AbsoluteSize.X / library.uiScale or (WIDTH - 16)
 			local hasIcon = iconObj ~= nil
@@ -7946,7 +7969,7 @@ local labelKit = (function()
 			local textX = m.padL + iconShift
 			local tw = math.max(24, math.floor(w - textX - m.padR - chipShift))
 
-			local title = (option.title ~= nil and option.title ~= "") and tostring(option.title) or nil
+			local title = (titleLabel and option.title ~= nil and option.title ~= "") and tostring(option.title) or nil --titleLabel có thể chưa tạo nếu layout chạy giữa chừng refresh
 			local rich = option.rich == true
 			local bodyLine = lineHeight(m.size, m.font)
 			local titleH = title and lineHeight(m.titleSize, Enum.Font.GothamBold) or 0
@@ -8266,6 +8289,7 @@ local labelKit = (function()
 		put("position", "Position", "position")
 		put("width", "Width", "width")
 		put("persistent", "Persistent", "persistent", "Sticky", "sticky")
+		put("image", "Image", "image", "Avatar", "avatar", "Thumbnail", "thumbnail")
 		if s.title ~= nil then s.title = tostring(s.title) end
 		if s.content ~= nil then s.content = tostring(s.content) end
 		if s.kind ~= nil then s.kind = string.lower(tostring(s.kind)) end
@@ -8413,6 +8437,7 @@ local labelKit = (function()
 		local t = {nw = toastWidth(st), elapsed = 0, progShown = 0, hover = false, held = false, paused = false,
 			closed = false, dead = false, spinAngle = 0}
 		handle._t = t
+		t.handle = handle
 		holder.order = holder.order + 1
 		holder.frame.Size = UDim2.new(0, t.nw, 1, -24)
 
@@ -8493,6 +8518,17 @@ local labelKit = (function()
 			Parent = badge,
 		})
 		library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = dot})
+		--ảnh (Image = rbxassetid, vd avatar): thay icon trong huy hiệu, bo tròn
+		local imageLabel = library:Create("ImageLabel", {
+			Name = "Image",
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			ScaleType = Enum.ScaleType.Crop,
+			Visible = false,
+			ZIndex = 3,
+			Parent = badge,
+		})
+		library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = imageLabel})
 
 		local titleLabel = library:Create("TextLabel", {
 			Name = "Title",
@@ -8573,13 +8609,15 @@ local labelKit = (function()
 			slide.Position = UDim2.new(0.5, dirX * out * (W + 24) + swipeV, 0, h / 2 + dirY * out * 48)
 			scale.Scale = lite and 1 or mix(0.92, 1, c01(appear))
 
+			toast.BackgroundColor3 = theme.Header
 			toast.BackgroundTransparency = T(0.03)
 			line.Color = tint:Lerp(theme.Fill, 0.5)
 			line.Transparency = T(mix(0.84, 0.6, hoverV))
 			glow.BackgroundColor3 = tint
 			glow.BackgroundTransparency = c01(1 - o)
 			badge.BackgroundColor3 = tint
-			badge.BackgroundTransparency = T(0.84)
+			badge.BackgroundTransparency = t.hasImage and 1 or T(0.84)
+			imageLabel.ImageTransparency = T(0)
 			dot.BackgroundColor3 = tint
 			dot.BackgroundTransparency = T(0)
 			setIconTransparency(iconObj, T(0))
@@ -8772,8 +8810,15 @@ local labelKit = (function()
 			paintIcon(iconObj, iconColor)
 			t.spin = name == "loading" and st.icon == nil and iconObj ~= nil
 			if not t.spin and iconObj then iconObj.holder.Rotation = 0 end
-			dot.Visible = iconObj == nil and spec ~= nil
-			badge.Visible = iconObj ~= nil or dot.Visible
+			local img = st.image
+			if type(img) == "number" then img = "rbxassetid://" .. tostring(img) end
+			local hasImage = type(img) == "string" and img ~= ""
+			t.hasImage = hasImage
+			imageLabel.Visible = hasImage
+			if hasImage then imageLabel.Image = img end
+			if iconObj then iconObj.holder.Visible = not hasImage end
+			dot.Visible = iconObj == nil and spec ~= nil and not hasImage
+			badge.Visible = hasImage or iconObj ~= nil or dot.Visible
 
 			local rich = st.rich == true
 			local title = (st.title ~= nil and st.title ~= "") and st.title or nil
@@ -8817,11 +8862,17 @@ local labelKit = (function()
 			t.elapsed = 0
 			refresh()
 		end
+		--đổi accent / theme khi toast đang hiện thì toast cũng đổi màu theo
+		local themeFn = onTheme(function()
+			if t.dead or t.closed then return end
+			refresh()
+		end)
 
 		--Dọn dẹp / đóng
 		function t.destroy()
 			if t.dead then return end
 			t.dead = true
+			offTheme(themeFn)
 			for _, m in ipairs({appearM, heightM, swipeM, hoverM, closeM}) do
 				if m then m:Destroy() end
 			end
@@ -8858,6 +8909,9 @@ local labelKit = (function()
 
 		function t.click()
 			safeCall("notify callback", st.callback, handle)
+			local fns = {}
+			for i, fn in ipairs(handle._clickFns) do fns[i] = fn end
+			for _, fn in ipairs(fns) do safeCall("notify OnClick", fn, handle) end
 			if st.clickToDismiss ~= false then t.close("click") end
 		end
 
@@ -8978,7 +9032,7 @@ local labelKit = (function()
 	end
 
 	local function newToastHandle(state)
-		local h = {Closed = false, state = state, _closeFns = {}}
+		local h = {Closed = false, state = state, _closeFns = {}, _clickFns = {}}
 
 		--Close() dùng được cả "h:Close()" lẫn "h.Close()"
 		h.Close = function(a, b)
@@ -9014,6 +9068,30 @@ local labelKit = (function()
 		function h:Resume() if self._t then self._t.paused = false end return self end
 		function h:Restart() if self._t then self._t.elapsed = 0 end return self end
 		function h:IsOpen() return not self.Closed end
+		function h:IsPaused() return self._t ~= nil and self._t.paused == true end
+		function h:GetTitle() return self.state.title end
+		function h:GetContent() return self.state.content end
+		function h:GetType() return self.state.kind end
+		function h:GetProgress() return normProgress(self.state.progress) end
+		function h:GetDuration()
+			if self._t then return self._t.duration end
+			return computeDuration(self.state)
+		end
+		function h:GetTimeLeft()
+			local t = self._t
+			if t and t.duration then return math.max(0, t.duration - t.elapsed) end
+			return nil
+		end
+		function h:SetColor(v) self.state.color = v; return apply(self) end
+		function h:SetImage(v) self.state.image = v == nil and false or v; return apply(self) end
+		function h:SetButtons(list) self.state.buttons = list or false; return apply(self) end
+		function h:SetClosable(v) self.state.closable = v ~= false; return apply(self) end
+		function h:SetCallback(fn) self.state.callback = typeof(fn) == "function" and fn or nil; return self end
+		function h:OnClick(fn)
+			if typeof(fn) ~= "function" then return {Disconnect = function() end} end
+			table.insert(self._clickFns, fn)
+			return {Disconnect = function() removeValue(self._clickFns, fn) end}
+		end
 		function h:OnClose(fn)
 			if typeof(fn) ~= "function" then return {Disconnect = function() end} end
 			table.insert(self._closeFns, fn)
@@ -9041,7 +9119,11 @@ local labelKit = (function()
 				and type(duration) == "number" then
 				copy.Duration = duration
 			end
-			local state = readInfo(copy)
+			local state = {}
+			if type(self.notifyDefaults) == "table" then
+				for k, v in pairs(readInfo(self.notifyDefaults)) do state[k] = v end
+			end
+			for k, v in pairs(readInfo(copy)) do state[k] = v end
 			if state.id ~= nil then
 				local old = self.toastIds and self.toastIds[state.id]
 				if old and not old.Closed then
@@ -9068,6 +9150,42 @@ local labelKit = (function()
 
 	function library:SetNotifyPosition(pos)
 		self.notifyPosition = pos
+	end
+
+	--Toast mặc định cho mọi Notify, vd library:SetNotifyDefaults({Duration = 6, PauseOnHover = true, Position = "TopCenter"})
+	function library:SetNotifyDefaults(tbl)
+		self.notifyDefaults = type(tbl) == "table" and tbl or nil
+	end
+	function library:SetMaxNotifications(n)
+		self.maxNotifications = tonumber(n)
+	end
+	function library:SetNotifyWidth(n)
+		self.notifyWidth = tonumber(n)
+		if self.root then self:_refreshNotify() end
+	end
+	--Danh sách handle của các toast đang hiện
+	function library:GetNotifications()
+		local out = {}
+		for _, t in ipairs(self.toasts or {}) do
+			if t.handle then out[#out + 1] = t.handle end
+		end
+		return out
+	end
+
+	--Lối tắt: library:NotifySuccess("Xong") | NotifyError("Lỗi", "chi tiết", 5) | NotifyWarning | NotifyInfo | NotifyLoading
+	for _, kind in ipairs({"Success", "Error", "Warning", "Info", "Loading"}) do
+		library["Notify" .. kind] = function(self, info, duration, extra)
+			if type(info) == "table" then
+				local copy = {}
+				for k, v in pairs(info) do copy[k] = v end
+				copy.Type = kind
+				return self:Notify(copy, duration)
+			end
+			if type(info) == "string" and type(duration) == "string" then
+				return self:Notify({Title = info, Content = duration, Duration = extra, Type = kind})
+			end
+			return self:Notify({Content = tostring(info), Duration = duration, Type = kind})
+		end
 	end
 
 	function library:ClearNotifications()

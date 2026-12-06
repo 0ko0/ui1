@@ -284,6 +284,18 @@ local ITEM_H = 30
 local SLIDER_H = 52
 local VALUE_H = 22
 local TOUCH = false --true: đang dùng cảm ứng -> control to hơn, ngón tay bấm dễ hơn
+
+--library.compact: bộ kích thước GỌN cho điện thoại (tự bật khi device == "Phone"; đặt true / false trước Init để ép).
+--_pick(giá trị cảm ứng, giá trị chuột, giá trị gọn): chế độ gọn lấy giá trị thứ 3, còn lại như cũ.
+function library._pick(touchValue, mouseValue, compactValue)
+	if library.compact and compactValue ~= nil then
+		return compactValue
+	end
+	if TOUCH then
+		return touchValue
+	end
+	return mouseValue
+end
 local POPUP_Z = 10000
 local NOTIFY_W = 284
 
@@ -327,10 +339,15 @@ end
 
 local function applyMetrics()
 	local device = library.device
-	WIDTH = device == "Phone" and 228 or 248
+	local compact = library.compact == true
+	WIDTH = compact and 216 or (device == "Phone" and 228 or 248)
 	START_X = (device == "Phone" or device == "Tablet") and 28 or 20
 	START_Y = 20
-	if TOUCH then
+	NOTIFY_W = compact and 244 or 284
+	if compact then
+		--điện thoại: nhỏ hơn bộ "cảm ứng" nhưng vẫn đủ chạm (kết hợp scale tự động 0.9 bên dưới)
+		HEADER_H, FOLDER_H, ROW_H, BUTTON_H, FIELD_H, ITEM_H, SLIDER_H, VALUE_H = 42, 34, 38, 38, 48, 34, 54, 22
+	elseif TOUCH then
 		HEADER_H, FOLDER_H, ROW_H, BUTTON_H, FIELD_H, ITEM_H, SLIDER_H, VALUE_H = 46, 40, 42, 44, 52, 38, 62, 26
 	else
 		HEADER_H, FOLDER_H, ROW_H, BUTTON_H, FIELD_H, ITEM_H, SLIDER_H, VALUE_H = 44, 34, 36, 38, 48, 30, 52, 22
@@ -348,6 +365,9 @@ local function computeAutoScale()
 		base = 1
 	else
 		base = math.clamp(s.Y / 1080, 1, 3) --1080p = 100%, 4K khoảng 200%
+	end
+	if library.compact then
+		base = base * 0.9 --chế độ gọn (điện thoại): thu nhỏ toàn bộ UI thêm 10%
 	end
 	--luôn đủ chỗ cho ít nhất 1 window (chiều ngang) và color picker (chiều dọc)
 	local fitW = s.X / (WIDTH + START_X * 2)
@@ -1210,7 +1230,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			Position = UDim2.new(0, 0, 0, size),
 			Size = UDim2.new(1, 0, 1, -size),
 			BackgroundTransparency = 1,
-			ScrollBarThickness = TOUCH and 4 or 3,
+			ScrollBarThickness = library._pick(4, 3, 3),
 			ScrollBarImageColor3 = theme.Accent,
 			ScrollBarImageTransparency = 0.5,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -1491,11 +1511,11 @@ local function createToggle(option, parent)
 	option.disabled = disabled
 	option.visible = option.visible ~= false and option.Visible ~= false
 
-	local TRACK_W, TRACK_H = TOUCH and 46 or 40, TOUCH and 26 or 22
+	local TRACK_W, TRACK_H = library._pick(46, 40, 42), library._pick(26, 22, 24)
 	local PAD = 3
 	local KNOB = TRACK_H - PAD * 2
-	local STRETCH = TOUCH and 6 or 5 --núm dãn ra khi đang nhấn
-	local PILL_H = TOUCH and 20 or 16
+	local STRETCH = library._pick(6, 5, 5) --núm dãn ra khi đang nhấn
+	local PILL_H = library._pick(20, 16, 18)
 
 	local main = library:Create("TextButton", {
 		Name = "Toggle",
@@ -2742,11 +2762,11 @@ local function hideBubble()
 end
 
 local function createSlider(option, parent)
-	local TRACK_H = TOUCH and 8 or 6
-	local KNOB, KNOB_BIG = TOUCH and 16 or 13, TOUCH and 24 or 19
+	local TRACK_H = library._pick(8, 6, 7)
+	local KNOB, KNOB_BIG = library._pick(16, 13, 14), library._pick(24, 19, 21)
 	local LABEL_H = 14
-	local BTN = TOUCH and 26 or 22
-	local RESET = TOUCH and 24 or 20
+	local BTN = library._pick(26, 22, 24)
+	local RESET = library._pick(24, 20, 22)
 	local dual = option.dual == true
 	local disabled = option.disabled == true or option.Disabled == true
 	option.disabled = disabled
@@ -2983,7 +3003,7 @@ local function createSlider(option, parent)
 		return anyLabel
 	end
 
-	local hitH = TOUCH and 34 or 26
+	local hitH = library._pick(34, 26, 30)
 	layoutAll = function()
 		buttonsOn = option.buttons == true and not dual
 		if buttonsOn and not stepL then
@@ -4038,7 +4058,7 @@ local function createList(option, parent, holder)
 	local content = library:Create("ScrollingFrame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundTransparency = 1,
-		ScrollBarThickness = TOUCH and 4 or 3,
+		ScrollBarThickness = library._pick(4, 3, 3),
 		ScrollBarImageColor3 = theme.Accent,
 		ScrollBarImageTransparency = 0.5,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -5528,7 +5548,7 @@ local function createBox(option, parent)
 
 	layout = function()
 		local hasCap = option.text ~= ""
-		local H0 = hasCap and FIELD_H or (TOUCH and 42 or 36)
+		local H0 = hasCap and FIELD_H or library._pick(42, 36, 38)
 		local valueY = hasCap and 23 or math.floor((H0 - 18) / 2)
 		local areaH = 18
 		if multiline then
@@ -6449,11 +6469,11 @@ local function createColorPopup(option, rowUi)
 	local cur = {h = option._h, s = option._s, v = option._v, a = option.alpha}
 	local mode = option.mode
 	local popup = {}
-	local fieldH = TOUCH and 32 or 28
-	local btnH = TOUCH and 32 or 28
-	local tabH = TOUCH and 26 or 22
-	local barH = TOUCH and 18 or 12
-	local K = TOUCH and 20 or 16
+	local fieldH = library._pick(32, 28, 30)
+	local btnH = library._pick(32, 28, 30)
+	local tabH = library._pick(26, 22, 24)
+	local barH = library._pick(18, 12, 16)
+	local K = library._pick(20, 16, 18)
 	local hasAlpha = option.alphaEnabled
 	local totalH = 300
 	local fieldsY = 0
@@ -6835,8 +6855,8 @@ local function createColorPopup(option, rowUi)
 	end
 
 	--============ bảng màu có sẵn + màu gần đây ============
-	local gap = TOUCH and 5 or 4
-	local cols = TOUCH and 8 or 10
+	local gap = library._pick(5, 4, 4)
+	local cols = library._pick(8, 10, 8)
 	local sw = math.floor((IW - (cols - 1) * gap) / cols) --ô màu tự co giãn cho vừa đúng chiều rộng
 	local paletteBtns, recentBtns = {}, {}
 	local recentCaption = library:Create("TextLabel", {
@@ -6984,7 +7004,7 @@ local function createColorPopup(option, rowUi)
 			if showRec and recH > 0 then t = t + 6 + recH end
 			return t
 		end
-		local svh = TOUCH and 120 or 108
+		local svh = library._pick(120, 108, 108)
 		local showPal, showRec = true, true
 		if total(svh, true, true) > avail then showRec = false end
 		if total(svh, true, showRec) > avail then showPal, showRec = false, false end
@@ -7206,7 +7226,7 @@ local function createColor(option, parent, holder)
 	option.disabled = disabled
 	option.visible = option.visible ~= false and option.Visible ~= false
 	local hoverV, openV, disV = 0, 0, 0
-	local SW_W, SW_H = TOUCH and 38 or 34, TOUCH and 24 or 20
+	local SW_W, SW_H = library._pick(38, 34, 34), library._pick(24, 20, 22)
 	local popup, lazyOpen
 	local paintSwatch, paint
 
@@ -8431,8 +8451,8 @@ local labelKit = (function()
 		local dirX = holder.side == "right" and 1 or (holder.side == "left" and -1 or 0)
 		local dirY = holder.side == "center" and (holder.top and -1 or 1) or 0
 		local lite = library.lite == true
-		local BTN_H = TOUCH and 32 or 28
-		local CLOSE = TOUCH and 28 or 24
+		local BTN_H = library._pick(32, 28, 30)
+		local CLOSE = library._pick(28, 24, 26)
 
 		local t = {nw = toastWidth(st), elapsed = 0, progShown = 0, hover = false, held = false, paused = false,
 			closed = false, dead = false, spinAngle = 0}
@@ -9429,11 +9449,11 @@ end
 
 --Thông báo: library:Notify được định nghĩa trong khối NOTIFY v5 (phía trên, cạnh AddLabel)
 
---Nút tròn bật / tắt UI trên điện thoại (kéo được)
+--Nút tròn bật / tắt UI trên điện thoại (kéo được): nền đen, viền LED chạy quanh, không icon, có hiệu ứng khi ẩn / hiện
 local function clampMobileButton()
 	local btn = library.mobileGui
 	if not btn then return end
-	local half = (TOUCH and 48 or 44) / 2
+	local half = library._pick(48, 44, 40) / 2
 	local screen = screenSize()
 	local p = btn.Position
 	btn.Position = UDim2.new(0, math.clamp(p.X.Offset, half, math.max(half, screen.X - half)), 0, math.clamp(p.Y.Offset, half, math.max(half, screen.Y - half)))
@@ -9441,31 +9461,178 @@ end
 
 local function createMobileButton()
 	if library.mobileGui or not library.root then return end
-	local size = TOUCH and 48 or 44
+	local size = library._pick(48, 44, 40)
+	local RING = 2 --độ dày viền LED
+
+	--nút: tròn, đen, không icon
 	local btn = library:Create("TextButton", {
 		Name = "MobileToggle",
 		ZIndex = POPUP_Z - 1,
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0, START_X + 16, 0, 90),
 		Size = UDim2.new(0, size, 0, size),
-		BackgroundColor3 = theme.Header,
+		BackgroundColor3 = Color3.fromRGB(6, 6, 6),
 		Parent = library.root
 	})
 	corner(btn, size / 2)
-	stroke(btn, theme.Fill, 1, 0.8)
-	local menuIcon = createIcon(btn, {"lucide:menu", "lucide:align-justify"}, 22, theme.Text)
-	for i = -1, menuIcon and -2 or 1 do --có icon thì bỏ 3 thanh vẽ tay
-		local bar = library:Create("Frame", {
+	local pressScale = library:Create("UIScale", {Parent = btn})
+
+	--viền LED: UIStroke + UIGradient xoay. Đầu sáng chạy quanh nút, phần còn lại của vòng chỉ le lói.
+	--library.mobileLed = "rainbow" cho LED đổi màu cầu vồng (mặc định theo màu accent).
+	local sweep = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(0.18, 0.55),
+		NumberSequenceKeypoint.new(0.4, 0.88),
+		NumberSequenceKeypoint.new(1, 0.88),
+	})
+	local grads = {}
+	local function addGradient(parent)
+		grads[#grads + 1] = library:Create("UIGradient", {Transparency = sweep, Parent = parent})
+	end
+	local ledStroke = library:Create("UIStroke", {
+		Name = "LED",
+		Thickness = RING,
+		Color = Color3.new(1, 1, 1),
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		Parent = btn
+	})
+	addGradient(ledStroke)
+
+	--quầng sáng mờ bên ngoài viền (2 lớp, cùng gradient xoay)
+	local function halo(extra, thickness)
+		local f = library:Create("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.new(0.5, 0, 0.5, i * 5),
-			Size = UDim2.new(0, 16, 0, 2),
-			BackgroundColor3 = theme.Text,
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			Size = UDim2.new(0, size + extra, 0, size + extra),
+			BackgroundTransparency = 1,
 			Parent = btn
 		})
-		corner(bar, 1)
+		corner(f, (size + extra) / 2)
+		local st = library:Create("UIStroke", {
+			Thickness = thickness,
+			Color = Color3.new(1, 1, 1),
+			Transparency = 1,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+			Parent = f
+		})
+		addGradient(st)
+		return st
 	end
+	local halo1 = halo(RING * 2, 4)
+	local halo2 = halo(RING * 2 + 6, 6)
+
+	local function paintLed()
+		local seq = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, theme.Accent),
+			ColorSequenceKeypoint.new(0.5, theme.Accent2),
+			ColorSequenceKeypoint.new(1, theme.Accent),
+		})
+		for _, g in ipairs(grads) do
+			g.Color = seq
+		end
+	end
+	paintLed()
+	onTheme(paintLed)
+
 	library.mobileGui = btn
 	clampMobileButton()
+
+	--hiệu ứng: scaleM = nhấn / kéo / nảy khi bật tắt, openM = UI đang mở (1) hay ẩn (0), burstM = LED bừng sáng
+	local scaleM = motor(1, function(v) pressScale.Scale = v end, 24, 0.5)
+	local openM = motor(library.open and 1 or 0, function() end, 8, 1)
+	local burstM = motor(0, function() end, 4.5, 1)
+
+	--vòng sóng lan ra khi HIỆN UI, thu vào khi ẨN UI
+	local function ripple(opening, reach, thickness)
+		local ring = library:Create("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			BackgroundTransparency = 1,
+			ZIndex = 2,
+			Parent = btn
+		})
+		corner(ring, 1000)
+		local rs = library:Create("UIStroke", {
+			Thickness = thickness,
+			Color = library.mobileLed == "rainbow" and chroma() or theme.Accent,
+			Transparency = opening and 0.1 or 0.8,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+			Parent = ring
+		})
+		local small, big = size + RING * 2, size * reach
+		if opening then
+			ring.Size = UDim2.new(0, small, 0, small)
+			tween(ring, 0.6, {Size = UDim2.new(0, big, 0, big)}, Enum.EasingStyle.Quart)
+			tween(rs, 0.6, {Transparency = 1, Thickness = 0.5}, Enum.EasingStyle.Quad)
+			task.delay(0.65, function() ring:Destroy() end)
+		else
+			ring.Size = UDim2.new(0, big, 0, big)
+			tween(ring, 0.32, {Size = UDim2.new(0, small, 0, small)}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+			tween(rs, 0.32, {Transparency = 0.2}, Enum.EasingStyle.Quad)
+			task.delay(0.32, function()
+				if ring.Parent then
+					tween(rs, 0.16, {Transparency = 1}, Enum.EasingStyle.Quad)
+				end
+			end)
+			task.delay(0.5, function() ring:Destroy() end)
+		end
+	end
+
+	--library:Close() gọi hàm này mỗi lần bật / tắt UI (kể cả khi bấm phím tắt)
+	library.mobileFx = function(open)
+		openM:Goal(open and 1 or 0)
+		burstM:Snap(1)
+		burstM:Goal(0)
+		scaleM:Snap(open and 0.8 or 0.86)
+		scaleM:Goal(1)
+		ripple(open, open and 2.4 or 2.1, open and 2.5 or 1.6)
+		if open then
+			task.delay(0.09, function()
+				if btn.Parent then
+					ripple(true, 1.8, 1.2)
+				end
+			end)
+		end
+	end
+
+	--LED chạy quanh nút: mở UI thì quay nhanh + sáng; ẩn UI thì quay chậm, mờ và "thở" như đèn chờ
+	local angle, wasRainbow, loop = 0, false, nil
+	loop = bind(runService.RenderStepped, function(dt)
+		if not btn.Parent then
+			loop:Disconnect()
+			return
+		end
+		local t = tick()
+		local o, b = openM.pos, burstM.pos
+		angle = (angle + (mix(40, 150, o) + 520 * b) * dt) % 360
+		local breath = (1 - o) * (0.5 + 0.5 * math.sin(t * 2.4))
+		local glow = c01(mix(0.5 + 0.3 * breath, 1, o) + 0.4 * b)
+		ledStroke.Transparency = c01(1 - glow)
+		ledStroke.Thickness = RING + 1.2 * b
+		halo1.Transparency = c01(1 - (0.3 * glow * (0.4 + 0.6 * o) + 0.3 * b))
+		halo2.Transparency = c01(1 - (0.14 * glow * (0.3 + 0.7 * o) + 0.2 * b))
+		local rainbow = library.mobileLed == "rainbow"
+		if rainbow then
+			local h = (t % 6) / 6
+			local keys = {}
+			for i = 0, 5 do
+				keys[#keys + 1] = ColorSequenceKeypoint.new(i / 5, Color3.fromHSV((h + i / 5) % 1, 0.85, 1))
+			end
+			local seq = ColorSequence.new(keys)
+			for _, g in ipairs(grads) do
+				g.Color = seq
+				g.Rotation = angle
+			end
+		else
+			if wasRainbow then
+				paintLed()
+			end
+			for _, g in ipairs(grads) do
+				g.Rotation = angle
+			end
+		end
+		wasRainbow = rainbow
+	end)
 
 	local startInput, startMouse, startPosV, moved
 	btn.InputBegan:Connect(function(input)
@@ -9474,6 +9641,7 @@ local function createMobileButton()
 			startMouse = input.Position
 			startPosV = btn.Position
 			moved = false
+			scaleM:Goal(0.9)
 		end
 	end)
 	bind(inputService.InputChanged, function(input)
@@ -9481,6 +9649,9 @@ local function createMobileButton()
 		if input.UserInputType == moveInput or (input.UserInputType == touchInput and input == startInput) then
 			local d = (input.Position - startMouse) / library.uiScale
 			if d.Magnitude > (TOUCH and 10 or 6) then
+				if not moved then
+					scaleM:Goal(1.1) --đang kéo: nút phồng nhẹ
+				end
 				moved = true
 			end
 			if moved then
@@ -9492,6 +9663,7 @@ local function createMobileButton()
 	end)
 	bind(inputService.InputEnded, function(input)
 		if startInput and isPress(input) then
+			scaleM:Goal(1)
 			if not moved then
 				library:Close()
 			end
@@ -9617,6 +9789,9 @@ function library:Init()
 			self.touch = detectTouch()
 		end
 		TOUCH = self.touch
+		if self.compact == nil then
+			self.compact = self.device == "Phone"
+		end
 		applyMetrics()
 		if self.lite == nil then
 			self.lite = self.device == "Phone"
@@ -9699,6 +9874,9 @@ end
 
 function library:Close()
 	self.open = not self.open
+	if self.mobileFx then
+		pcall(self.mobileFx, self.open)
+	end
 	if self.activePopup then
 		self.activePopup:Close()
 	end
@@ -9748,7 +9926,7 @@ function library:Destroy()
 	end
 	tipState.frame, tipState.label = nil, nil
 	self.base, self.root, self.scaleObj, self.origin = nil, nil, nil, nil
-	self.mobileGui, self.notifyHolder, self.activePopup = nil, nil, nil
+	self.mobileGui, self.mobileFx, self.notifyHolder, self.activePopup = nil, nil, nil, nil
 	if self.toastLoop then
 		pcall(function()
 			self.toastLoop:Disconnect()

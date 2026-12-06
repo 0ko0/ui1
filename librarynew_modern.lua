@@ -5974,6 +5974,13 @@ local function ensureBoxKeys()
 	end)
 end
 
+--[[ GIAO DIỆN MỚI "KÍNH LÕM" (Recessed Glass)
+	- Nhãn nằm NGOÀI ô: chấm nhấn + chữ, bộ đếm bên phải.
+	- Ô nhập là một "giếng kính" lõm: nền sáng dần xuống đáy, bóng đổ phía trên, viền sáng ở mép dưới.
+	- Focus: viền chuyển sang màu nhấn có một vệt sáng chạy quanh, ánh sáng dâng lên từ đáy ô.
+	- Lỗi: viền + ánh sáng đáy chuyển đỏ. Có maxLength: thanh đo ký tự mảnh nằm sát đáy ô (xanh -> vàng -> đỏ).
+	- Tiền tố / hậu tố là thẻ nhỏ bo tròn; nút phụ là chip tròn; + / - gộp thành viên thuốc (stepper).
+	Toàn bộ logic (callback, validate, numeric, gợi ý, API) giữ nguyên, chỉ thay lớp hiển thị. ]]
 local function createBox(option, parent)
 	local disabled = option.disabled == true or option.Disabled == true
 	option.disabled = disabled
@@ -5987,106 +5994,206 @@ local function createBox(option, parent)
 	local hoverV, focusV, disV, errV, msgV = 0, 0, 0, 0, 0
 	local focused, busy, touched = false, false, false
 	local masked = option.password == true
-	local msgH, H = 0, FIELD_H
+	local WELL = library._pick(40, 34, 32) --chiều cao ô nhập một dòng
+	local CHIP = library._pick(26, 24, 22) --đường kính nút tròn bên phải
+	local ICON_CHIP = library._pick(26, 24, 22)
+	local LBL_H = 13
+	local TOP = 5 --khoảng thở phía trên nhãn (tách khỏi ô nằm trên)
+	local RAD = 11
+	local AMBER = Color3.fromRGB(255, 196, 86)
+	local msgH, H, capH = 0, WELL, 0
 	local liveToken = 0
 	local lastHasText = tostring(option.value) ~= ""
 	local acts = {}
+	local spinConn
 	local paint, layout, applyHeight, refreshMessage, refreshCounter, refreshMask
 	local paintActs, buildAct, getAct, stepBy, updateSuggest, closeSuggest, onKey
+
+	local function seq(a, b)
+		return NumberSequence.new(a, b)
+	end
+	local function seq3(a, m, b)
+		return NumberSequence.new({
+			NumberSequenceKeypoint.new(0, a),
+			NumberSequenceKeypoint.new(0.5, m),
+			NumberSequenceKeypoint.new(1, b),
+		})
+	end
+	local function round(obj)
+		return library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = obj})
+	end
 
 	local root = library:Create("Frame", {
 		Name = "Box",
 		LayoutOrder = option.position,
-		Size = UDim2.new(1, 0, 0, FIELD_H),
+		Size = UDim2.new(1, 0, 0, WELL),
 		BackgroundTransparency = 1,
 		Visible = option.visible,
 		Parent = parent.content
 	})
 	option.Instance = root
 
-	local main = library:Create("TextButton", {
-		Name = "Field",
-		Size = UDim2.new(1, 0, 0, FIELD_H),
-		BackgroundColor3 = theme.Fill,
-		BackgroundTransparency = theme.FillAlpha,
+	--============ hàng nhãn (nằm ngoài ô nhập) ============
+	local labelRow = library:Create("Frame", {
+		Name = "Label",
+		Position = UDim2.new(0, 0, 0, TOP),
+		Size = UDim2.new(1, 0, 0, LBL_H),
+		BackgroundTransparency = 1,
+		Visible = false,
 		Parent = root
 	})
-	corner(main, 8)
-	local line = stroke(main, theme.Fill, 1, theme.LineAlpha)
-
-	--vạch nhấn chân ô: nở ra từ giữa khi focus / có lỗi
-	local underBox = library:Create("Frame", {
-		Position = UDim2.new(0, 10, 1, -2),
-		Size = UDim2.new(1, -20, 0, 2),
-		BackgroundTransparency = 1,
-		Parent = main
+	local dot = library:Create("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 3, 0.5, 0),
+		Size = UDim2.new(0, 5, 0, 5),
+		BackgroundColor3 = theme.Muted,
+		Parent = labelRow
 	})
-	local under = library:Create("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 0, 0.5, 0),
-		Size = UDim2.new(0, 0, 1, 0),
-		BackgroundColor3 = theme.Accent,
-		Parent = underBox
-	})
-	corner(under, 1)
-
-	local icon, shift = rowIcon(option, main, 12, 0, 0)
+	round(dot)
 	local caption = library:Create("TextLabel", {
 		Name = "Caption",
-		Position = UDim2.new(0, 12, 0, 8),
-		Size = UDim2.new(1, -24, 0, 13),
+		Position = UDim2.new(0, 15, 0, 0),
+		Size = UDim2.new(1, -15, 1, 0),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 11,
+		Font = Enum.Font.GothamSemibold,
 		TextColor3 = theme.SubText,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
-		Parent = main
+		Parent = labelRow
 	})
 	local counter = library:Create("TextLabel", {
 		Name = "Counter",
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -12, 0, 8),
-		Size = UDim2.new(0, 40, 0, 13),
+		Position = UDim2.new(1, -2, 0, 0),
+		Size = UDim2.new(0, 40, 1, 0),
 		BackgroundTransparency = 1,
 		Text = "",
 		TextSize = 10,
+		Font = Enum.Font.Code,
 		TextColor3 = theme.Muted,
 		TextXAlignment = Enum.TextXAlignment.Right,
 		Visible = false,
+		Parent = labelRow
+	})
+
+	--============ giếng kính ============
+	local main = library:Create("TextButton", {
+		Name = "Field",
+		Size = UDim2.new(1, 0, 0, WELL),
+		BackgroundTransparency = 1,
+		Parent = root
+	})
+	corner(main, RAD)
+	local ring = stroke(main, Color3.new(1, 1, 1), 1, 0)
+	local ringG = library:Create("UIGradient", {Rotation = 90, Parent = ring})
+
+	local fill = library:Create("Frame", {
+		Name = "Fill",
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.9,
 		Parent = main
 	})
-	local prefixLbl = library:Create("TextLabel", {
-		BackgroundTransparency = 1,
-		Text = "",
-		TextSize = 13,
-		Font = Enum.Font.GothamSemibold,
-		TextColor3 = theme.SubText,
-		TextXAlignment = Enum.TextXAlignment.Left,
+	corner(fill, RAD)
+	local fillG = library:Create("UIGradient", {Rotation = 90, Transparency = seq(0.5, 0), Parent = fill})
+
+	--ánh sáng dâng lên từ đáy ô (focus / lỗi)
+	local glow = library:Create("Frame", {
+		Name = "Glow",
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 0, 1, 0),
+		Size = UDim2.new(1, 0, 0.9, 0),
+		BackgroundColor3 = theme.Accent,
+		Parent = main
+	})
+	corner(glow, RAD)
+	local glowG = library:Create("UIGradient", {Rotation = 90, Transparency = seq(1, 1), Parent = glow})
+
+	--bóng đổ phía trên: tạo cảm giác ô bị lõm xuống
+	local shade = library:Create("Frame", {
+		Name = "Shade",
+		Size = UDim2.new(1, 0, 0, 14),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		Parent = main
+	})
+	corner(shade, RAD)
+	library:Create("UIGradient", {Rotation = 90, Transparency = seq(0.45, 1), Parent = shade})
+
+	--thanh đo ký tự (maxLength)
+	local meterTrack = library:Create("Frame", {
+		Name = "Meter",
+		Position = UDim2.new(0, 14, 1, -5),
+		Size = UDim2.new(1, -28, 0, 2),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.93,
 		Visible = false,
 		Parent = main
 	})
-	local suffixLbl = library:Create("TextLabel", {
-		BackgroundTransparency = 1,
-		Text = "",
-		TextSize = 13,
-		Font = Enum.Font.GothamSemibold,
-		TextColor3 = theme.SubText,
-		TextXAlignment = Enum.TextXAlignment.Right,
+	corner(meterTrack, 1)
+	local meterFill = library:Create("Frame", {
+		Size = UDim2.new(0, 0, 1, 0),
+		BackgroundColor3 = theme.Accent,
+		Parent = meterTrack
+	})
+	corner(meterFill, 1)
+
+	--chip icon bên trái
+	local iconChip = library:Create("Frame", {
+		Name = "IconChip",
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 6, 0.5, 0),
+		Size = UDim2.new(0, ICON_CHIP, 0, ICON_CHIP),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.92,
 		Visible = false,
 		Parent = main
 	})
+	round(iconChip)
+	local icon
+	local function buildIcon()
+		if icon then icon.holder:Destroy(); icon = nil end
+		icon = createIcon(iconChip, option.icon, 14, theme.SubText)
+		iconChip.Visible = icon ~= nil
+	end
+	buildIcon()
+
+	--thẻ tiền tố / hậu tố
+	local function makeTag(anchorX)
+		local tag = library:Create("Frame", {
+			AnchorPoint = Vector2.new(anchorX, 0.5),
+			Size = UDim2.new(0, 20, 0, 18),
+			BackgroundColor3 = Color3.new(1, 1, 1),
+			BackgroundTransparency = 0.92,
+			Visible = false,
+			Parent = main
+		})
+		corner(tag, 6)
+		local lbl = library:Create("TextLabel", {
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			Text = "",
+			TextSize = 11,
+			Font = Enum.Font.GothamSemibold,
+			TextColor3 = theme.SubText,
+			Parent = tag
+		})
+		return tag, lbl
+	end
+	local prefixTag, prefixLbl = makeTag(0)
+	local suffixTag, suffixLbl = makeTag(1)
 
 	local inputvalue = library:Create("TextBox", {
 		Name = "Input",
-		Position = UDim2.new(0, 12, 0, 23),
+		Position = UDim2.new(0, 12, 0, 8),
 		Size = UDim2.new(1, -24, 0, 18),
 		BackgroundTransparency = 1,
 		Text = option.numeric and numberText(option, option.value) or tostring(option.value),
 		PlaceholderText = tostring(option.placeholder or ""),
 		PlaceholderColor3 = theme.Muted,
 		TextSize = 13,
-		Font = Enum.Font.GothamSemibold,
+		Font = Enum.Font.GothamMedium,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextYAlignment = multiline and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center,
 		TextWrapped = multiline,
@@ -6111,7 +6218,36 @@ local function createBox(option, parent)
 		Parent = main
 	})
 
-	--dòng mô tả / lỗi bên dưới
+	--viên thuốc + / - cho ô số
+	local capsule = library:Create("Frame", {
+		Name = "Stepper",
+		AnchorPoint = Vector2.new(1, 0.5),
+		Size = UDim2.new(0, CHIP * 2 + 1, 0, CHIP),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.92,
+		Visible = false,
+		Parent = main
+	})
+	round(capsule)
+	stroke(capsule, Color3.new(1, 1, 1), 1, 0.9)
+	library:Create("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, CHIP, 0.5, 0),
+		Size = UDim2.new(0, 1, 0.5, 0),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.85,
+		Parent = capsule
+	})
+
+	--dòng mô tả / lỗi bên dưới (có chấm trạng thái)
+	local msgDot = library:Create("Frame", {
+		Name = "MessageDot",
+		Size = UDim2.new(0, 4, 0, 4),
+		BackgroundColor3 = theme.Muted,
+		BackgroundTransparency = 1,
+		Parent = root
+	})
+	round(msgDot)
 	local msg = library:Create("TextLabel", {
 		Name = "Message",
 		BackgroundTransparency = 1,
@@ -6130,7 +6266,8 @@ local function createBox(option, parent)
 		for _, c in next, acts do
 			local col = c.tint or (c.hover and theme.Text or theme.SubText)
 			if c.dim then col = theme.Muted end
-			c.btn.BackgroundTransparency = (c.hover and not c.dim) and 0.88 or 1
+			c.btn.BackgroundColor3 = c.tint or Color3.new(1, 1, 1)
+			c.btn.BackgroundTransparency = c.tint and 0.8 or ((c.hover and not c.dim) and 0.84 or 1)
 			if c.g then c.g.paint(col) end
 			if c.t then c.t.TextColor3 = col end
 		end
@@ -6143,7 +6280,7 @@ local function createBox(option, parent)
 		if kind == "plus" or kind == "minus" or kind == "clear" then
 			local gl = kind == "clear" and "x" or kind
 			c.g = glyph(c.btn, {"lucide:" .. gl}, gl, 12, theme.SubText)
-			c.width = 22
+			c.width = CHIP
 		else
 			local names, fb
 			if kind == "eye" then
@@ -6160,21 +6297,21 @@ local function createBox(option, parent)
 					paint = function(col) paintIcon(ic, col) end,
 					destroy = function() ic.holder:Destroy() end,
 				}
-				c.width = 22
+				c.width = CHIP
 			else
 				c.t = library:Create("TextLabel", {
 					Size = UDim2.new(1, 0, 1, 0),
 					BackgroundTransparency = 1,
 					Text = fb,
-					TextSize = 10,
+					TextSize = 9,
 					Font = Enum.Font.GothamBold,
 					TextColor3 = theme.SubText,
 					Parent = c.btn
 				})
-				c.width = math.max(22, measureText(fb, 10, Enum.Font.GothamBold) + 12)
+				c.width = math.max(CHIP, measureText(fb, 9, Enum.Font.GothamBold) + 14)
 			end
 		end
-		c.btn.Size = UDim2.new(0, c.width, 0, 22)
+		c.btn.Size = UDim2.new(0, c.width, 0, CHIP)
 		paintActs()
 	end
 
@@ -6218,17 +6355,18 @@ local function createBox(option, parent)
 	getAct = function(kind)
 		local c = acts[kind]
 		if c then return c end
-		c = {kind = kind, width = 22, hover = false}
+		local inCapsule = kind == "plus" or kind == "minus"
+		c = {kind = kind, width = CHIP, hover = false}
 		c.btn = library:Create("TextButton", {
 			Name = "Act_" .. kind,
-			AnchorPoint = Vector2.new(1, 0.5),
-			Size = UDim2.new(0, 22, 0, 22),
-			BackgroundColor3 = theme.Fill,
+			AnchorPoint = inCapsule and Vector2.new(0, 0.5) or Vector2.new(1, 0.5),
+			Size = UDim2.new(0, CHIP, 0, CHIP),
+			BackgroundColor3 = Color3.new(1, 1, 1),
 			BackgroundTransparency = 1,
 			Visible = false,
-			Parent = main
+			Parent = inCapsule and capsule or main
 		})
-		corner(c.btn, 6)
+		round(c.btn)
 		acts[kind] = c
 		buildAct(c)
 		interact(c.btn, function(h)
@@ -6248,103 +6386,122 @@ local function createBox(option, parent)
 
 	--============ bố cục ============
 	applyHeight = function()
+		main.Position = UDim2.new(0, 0, 0, capH)
 		main.Size = UDim2.new(1, 0, 0, H)
-		root.Size = UDim2.new(1, 0, 0, H + math.floor(msgV * (msgH + 5) + 0.5))
-		msg.Position = UDim2.new(0, 4, 0, H + 4)
-		msg.Size = UDim2.new(1, -8, 0, msgH)
+		root.Size = UDim2.new(1, 0, 0, capH + H + math.floor(msgV * (msgH + 7) + 0.5))
+		local my = capH + H + 6
+		msgDot.Position = UDim2.new(0, 4, 0, my + 4)
+		msgDot.BackgroundTransparency = c01(1 - msgV)
+		msg.Position = UDim2.new(0, 14, 0, my)
+		msg.Size = UDim2.new(1, -18, 0, msgH)
 		msg.TextTransparency = c01(1 - msgV)
 	end
 
 	layout = function()
 		local hasCap = option.text ~= ""
-		local H0 = hasCap and FIELD_H or library._pick(42, 36, 38)
-		local valueY = hasCap and 23 or math.floor((H0 - 18) / 2)
-		local areaH = 18
+		capH = hasCap and (TOP + LBL_H + 5) or 0
+		local valueH, valueY, areaH = 18, 0, 18
 		if multiline then
-			valueY = hasCap and 23 or 10
 			areaH = areaLines * LINE_H + 2
-			H = valueY + areaH + 9
+			H = areaH + 18
+			valueY = 9
 		else
-			H = H0
+			H = WELL
+			valueY = math.floor((H - valueH) / 2)
 		end
 		local centerY = valueY + 9
 
-		--nút bên phải (từ phải sang trái): + - xoá, hiện / ẩn, sao chép, dán
+		--bên phải (từ phải sang trái): viên thuốc + / -, rồi xoá, hiện / ẩn, sao chép, dán
 		local kinds = {}
-		if option.numeric and option.buttons ~= false and not option.readonly then
-			kinds[#kinds + 1] = "plus"
-			kinds[#kinds + 1] = "minus"
-		end
 		if option.clearable ~= false and inputvalue.Text ~= "" and not option.numeric and not option.readonly and not disabled then
 			kinds[#kinds + 1] = "clear"
 		end
 		if option.password then kinds[#kinds + 1] = "eye" end
 		if option.copyable then kinds[#kinds + 1] = "copy" end
 		if option.pasteable and canPaste() and not option.readonly and not disabled then kinds[#kinds + 1] = "paste" end
-		local used, x = {}, 8
+		local stepper = option.numeric and option.buttons ~= false and not option.readonly
+		local used, x = {}, 6
+		if stepper then
+			local mc, pc = getAct("minus"), getAct("plus")
+			used.minus, used.plus = true, true
+			capsule.Visible = true
+			capsule.Position = UDim2.new(1, -x, 0, centerY)
+			mc.btn.Visible, pc.btn.Visible = true, true
+			mc.btn.Position = UDim2.new(0, 0, 0.5, 0)
+			pc.btn.Position = UDim2.new(0, CHIP + 1, 0.5, 0)
+			x = x + CHIP * 2 + 1 + 6
+		else
+			capsule.Visible = false
+		end
 		for _, k in ipairs(kinds) do
 			local c = getAct(k)
 			used[k] = true
 			c.btn.Visible = true
 			c.btn.Position = UDim2.new(1, -x, 0, centerY)
-			x = x + c.width + 2
+			x = x + c.width + 3
 		end
 		for k, c in next, acts do
 			if not used[k] then c.btn.Visible = false end
 		end
-		local rightW = #kinds > 0 and (x + 2) or 12
+		local rightW = (stepper or #kinds > 0) and (x + 1) or 12
 
-		--tiền tố / hậu tố
+		--icon + tiền tố / hậu tố
+		local lead = icon and (6 + ICON_CHIP + 8) or 12
+		iconChip.Visible = icon ~= nil
+		iconChip.Position = UDim2.new(0, 6, 0, centerY)
 		local prefix, suffix = tostring(option.prefix or ""), tostring(option.suffix or "")
-		local prefixW = prefix ~= "" and (measureText(prefix, 13, Enum.Font.GothamSemibold) + 6) or 0
-		local suffixW = suffix ~= "" and (measureText(suffix, 13, Enum.Font.GothamSemibold) + 6) or 0
+		local pw = prefix ~= "" and (measureText(prefix, 11, Enum.Font.GothamSemibold) + 12) or 0
+		local sw = suffix ~= "" and (measureText(suffix, 11, Enum.Font.GothamSemibold) + 12) or 0
 		prefixLbl.Text, suffixLbl.Text = prefix, suffix
-		prefixLbl.Visible, suffixLbl.Visible = prefix ~= "", suffix ~= ""
-		local x0 = 12 + shift
-		prefixLbl.Position = UDim2.new(0, x0, 0, valueY)
-		prefixLbl.Size = UDim2.new(0, prefixW, 0, 18)
-		suffixLbl.Position = UDim2.new(1, -(rightW + suffixW), 0, valueY)
-		suffixLbl.Size = UDim2.new(0, suffixW, 0, 18)
-		local ix = x0 + prefixW
+		prefixTag.Visible, suffixTag.Visible = prefix ~= "", suffix ~= ""
+		prefixTag.Size = UDim2.new(0, pw, 0, 18)
+		suffixTag.Size = UDim2.new(0, sw, 0, 18)
+		prefixTag.Position = UDim2.new(0, lead, 0, centerY)
+		suffixTag.Position = UDim2.new(1, -rightW, 0, centerY)
+		local ix = lead + (pw > 0 and (pw + 7) or 0)
+		local sufW = sw > 0 and (sw + 7) or 0
 		inputvalue.Position = UDim2.new(0, ix, 0, valueY)
-		inputvalue.Size = UDim2.new(1, -(ix + suffixW + rightW), 0, areaH)
+		inputvalue.Size = UDim2.new(1, -(ix + sufW + rightW), 0, areaH)
 		overlay.Position, overlay.Size = inputvalue.Position, inputvalue.Size
 
 		--nhãn + bộ đếm
-		caption.Visible = hasCap
+		labelRow.Visible = hasCap
 		caption.Text = option.text
 		local ml = tonumber(option.maxLength)
 		local showCounter = hasCap and ml ~= nil and ml > 0 and option.counter ~= false
 		local counterW = 0
 		if showCounter then
 			local digits = tostring(math.floor(ml))
-			counterW = measureText(digits .. "/" .. digits, 10) + 4
+			counterW = measureText(digits .. "/" .. digits, 10, Enum.Font.Code) + 6
 		end
-		counter.Size = UDim2.new(0, counterW, 0, 13)
-		caption.Position = UDim2.new(0, 12 + shift, 0, 8)
-		caption.Size = UDim2.new(1, -(24 + shift + counterW), 0, 13)
+		counter.Size = UDim2.new(0, counterW, 1, 0)
+		caption.Size = UDim2.new(1, -(15 + counterW), 1, 0)
 
-		if icon then
-			icon.holder.Position = UDim2.new(0, 12, 0, multiline and centerY or math.floor(H / 2))
-		end
 		refreshCounter()
 		applyHeight()
 	end
 
 	refreshCounter = function()
 		local ml = tonumber(option.maxLength)
-		local show = option.text ~= "" and ml ~= nil and ml > 0 and option.counter ~= false
+		local on = ml ~= nil and ml > 0 and option.counter ~= false
+		local show = option.text ~= "" and on
 		counter.Visible = show
-		if show then
+		meterTrack.Visible = on
+		if on then
 			local n = ulen(inputvalue.Text)
-			counter.Text = n .. "/" .. math.floor(ml)
-			counter.TextColor3 = n >= ml and DANGER or (focused and theme.SubText or theme.Muted)
+			local ratio = c01(n / ml)
+			meterFill.Size = UDim2.new(ratio, 0, 1, 0)
+			meterFill.BackgroundColor3 = (n >= ml) and DANGER or (ratio > 0.85 and AMBER or theme.Accent)
+			if show then
+				counter.Text = n .. "/" .. math.floor(ml)
+				counter.TextColor3 = n >= ml and DANGER or (focused and theme.SubText or theme.Muted)
+			end
 		end
 	end
 
 	refreshMask = function()
 		local on = masked and option.password
-		inputvalue.Font = on and Enum.Font.Code or Enum.Font.GothamSemibold
+		inputvalue.Font = on and Enum.Font.Code or Enum.Font.GothamMedium
 		local n = ulen(inputvalue.Text)
 		overlay.Visible = on and n > 0
 		overlay.Text = on and string.rep(tostring(option.maskChar or "•"), n) or ""
@@ -6367,8 +6524,9 @@ local function createBox(option, parent)
 		if m then
 			msg.Text = m
 			msg.TextColor3 = isErr and DANGER or theme.SubText
-			local w = main.AbsoluteSize.X / library.uiScale - 8
-			if w < 60 then w = WIDTH - 24 end
+			msgDot.BackgroundColor3 = isErr and DANGER or theme.Muted
+			local w = main.AbsoluteSize.X / library.uiScale - 18
+			if w < 60 then w = WIDTH - 34 end
 			msgH = math.ceil(textService:GetTextSize(m, 11, Enum.Font.GothamMedium, Vector2.new(w, 1000)).Y)
 		end
 		if errM then errM:Goal(isErr and 1 or 0) end
@@ -6383,30 +6541,77 @@ local function createBox(option, parent)
 	paint = function()
 		local dis = disV
 		local f = c01(focusV)
-		local active = c01(math.max(hoverV, f))
+		local hv = c01(hoverV)
 		local e = c01(errV)
-		main.BackgroundTransparency = fade(c01(mix(theme.FillAlpha, theme.FillHover, math.max(hoverV, f * 0.7))), dis)
-		line.Color = theme.Fill:Lerp(theme.Accent, f):Lerp(DANGER, e)
-		line.Transparency = fade(c01(mix(mix(theme.LineAlpha, theme.LineHover, hoverV), 0, math.max(f, e))), dis)
-		under.BackgroundColor3 = theme.Accent:Lerp(DANGER, e)
-		under.Size = UDim2.new(c01(math.max(f, e)), 0, 1, 0)
+		local lit = c01(math.max(f, e))
+		local active = c01(math.max(hv, f))
+		local acc = theme.Accent
+		local keep = 1 - 0.6 * dis
+
+		--nền giếng: sáng dần về đáy, pha nhẹ màu nhấn khi focus / đỏ khi lỗi
+		fill.BackgroundColor3 = Color3.new(1, 1, 1):Lerp(acc, f * 0.3):Lerp(DANGER, e * 0.3)
+		fill.BackgroundTransparency = fade(c01(mix(mix(0.91, 0.88, hv), 0.9, f)), dis)
+		fillG.Transparency = seq(c01(mix(0.55, 0.45, f)), 0)
+
+		--viền: mép dưới sáng hơn mép trên; focus: màu nhấn + vệt sáng chạy quanh
+		ring.Color = Color3.new(1, 1, 1):Lerp(acc, f):Lerp(DANGER, e)
+		ring.Transparency = fade(0, dis)
+		local tTop, tBot = mix(0.9, 0.8, hv), mix(0.62, 0.42, hv)
+		local beam = mix(0.62, 0.15, e)
+		ringG.Transparency = seq3(
+			mix(tTop, 0.03, lit),
+			mix((tTop + tBot) / 2, beam, lit),
+			mix(tBot, 0.03, lit)
+		)
+
+		--ánh sáng đáy
+		glow.BackgroundColor3 = acc:Lerp(DANGER, e)
+		glowG.Transparency = seq(1, c01(1 - (1 - mix(1, 0.86, lit)) * keep))
+
+		--nhãn / chấm / chip
 		caption.TextColor3 = theme.SubText:Lerp(theme.Text, f):Lerp(DANGER, e * 0.85)
 		caption.TextTransparency = 0.55 * dis
+		dot.BackgroundColor3 = theme.Muted:Lerp(acc, f):Lerp(DANGER, e)
+		dot.BackgroundTransparency = 0.55 * dis
+		iconChip.BackgroundColor3 = Color3.new(1, 1, 1):Lerp(acc, f * 0.35)
+		iconChip.BackgroundTransparency = fade(c01(mix(0.92, 0.86, active)), dis)
+		paintIcon(icon, theme.SubText:Lerp(theme.Text, hv):Lerp(acc, f))
+		setIconTransparency(icon, 0.55 * dis)
+
 		local hasPlain = not (masked and option.password and inputvalue.Text ~= "")
 		inputvalue.TextColor3 = theme.Text
 		inputvalue.TextTransparency = hasPlain and 0.55 * dis or 1
 		inputvalue.PlaceholderColor3 = theme.Muted
 		overlay.TextColor3 = theme.Text
 		overlay.TextTransparency = 0.55 * dis
-		prefixLbl.TextColor3 = theme.SubText
-		suffixLbl.TextColor3 = theme.SubText
-		prefixLbl.TextTransparency = 0.55 * dis
-		suffixLbl.TextTransparency = 0.55 * dis
-		paintIcon(icon, theme.SubText:Lerp(theme.Text, active))
-		setIconTransparency(icon, 0.55 * dis)
+		prefixTag.BackgroundTransparency = fade(0.92, dis)
+		suffixTag.BackgroundTransparency = fade(0.92, dis)
+		prefixLbl.TextColor3, suffixLbl.TextColor3 = theme.SubText, theme.SubText
+		prefixLbl.TextTransparency, suffixLbl.TextTransparency = 0.55 * dis, 0.55 * dis
+		capsule.BackgroundTransparency = fade(0.92, dis)
+		meterTrack.BackgroundTransparency = fade(0.93, dis)
 	end
+
+	local function startSpin()
+		if spinConn then return end
+		spinConn = runService.Heartbeat:Connect(function()
+			ringG.Rotation = (os.clock() * 130) % 360
+		end)
+	end
+	local function stopSpin()
+		if spinConn then
+			spinConn:Disconnect()
+			spinConn = nil
+		end
+		ringG.Rotation = 90
+	end
+
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
-	local focusM = motor(0, function(v) focusV = v; paint() end, 22, 1)
+	local focusM = motor(0, function(v)
+		focusV = v
+		paint()
+		if v < 0.005 and not focused then stopSpin() end
+	end, 22, 1)
 	local disM = motor(disabled and 1 or 0, function(v) disV = v; paint() end, 20, 1)
 	errM = motor(0, function(v) errV = v; paint() end, 20, 1)
 	msgM = motor(0, function(v) msgV = v; applyHeight() end, 20, 1)
@@ -6423,8 +6628,11 @@ local function createBox(option, parent)
 	local function paintRows()
 		for i, r in ipairs(sg.rows) do
 			local on = sg.cursor == i
-			r.btn.BackgroundTransparency = on and 0.86 or 1
+			r.btn.BackgroundTransparency = on and 0.9 or 1
 			r.label.TextColor3 = on and theme.Text or theme.Dim
+			r.bar.BackgroundColor3 = theme.Accent
+			r.bar.Visible = on
+			r.tab.Visible = on and not TOUCH
 		end
 	end
 
@@ -6513,25 +6721,37 @@ local function createBox(option, parent)
 		for _, r in ipairs(sg.rows) do r.btn:Destroy() end
 		sg.rows, sg.shown, sg.cursor = {}, items, nil
 		local q = string.lower(text)
+		local accHex = hexOf(theme.Accent)
 		for i, name in ipairs(items) do
 			local btn = library:Create("TextButton", {
 				LayoutOrder = i,
-				Size = UDim2.new(1, 0, 0, 26),
-				BackgroundColor3 = theme.Fill,
+				Size = UDim2.new(1, 0, 0, 28),
+				BackgroundColor3 = Color3.new(1, 1, 1),
 				BackgroundTransparency = 1,
 				Parent = sg.body
 			})
-			corner(btn, 6)
+			corner(btn, 8)
 			local rich = xmlEscape(name)
 			if q ~= "" then
 				local s, e = string.find(string.lower(name), q, 1, true)
 				if s then
-					rich = xmlEscape(string.sub(name, 1, s - 1)) .. "<b>" .. xmlEscape(string.sub(name, s, e)) .. "</b>" .. xmlEscape(string.sub(name, e + 1))
+					rich = xmlEscape(string.sub(name, 1, s - 1))
+						.. "<b><font color=\"#" .. accHex .. "\">" .. xmlEscape(string.sub(name, s, e)) .. "</font></b>"
+						.. xmlEscape(string.sub(name, e + 1))
 				end
 			end
+			local bar = library:Create("Frame", {
+				AnchorPoint = Vector2.new(0, 0.5),
+				Position = UDim2.new(0, 3, 0.5, 0),
+				Size = UDim2.new(0, 3, 0, 12),
+				BackgroundColor3 = theme.Accent,
+				Visible = false,
+				Parent = btn
+			})
+			corner(bar, 2)
 			local label = library:Create("TextLabel", {
-				Position = UDim2.new(0, 8, 0, 0),
-				Size = UDim2.new(1, -16, 1, 0),
+				Position = UDim2.new(0, 12, 0, 0),
+				Size = UDim2.new(1, -52, 1, 0),
 				BackgroundTransparency = 1,
 				RichText = true,
 				Text = rich,
@@ -6541,7 +6761,26 @@ local function createBox(option, parent)
 				TextTruncate = Enum.TextTruncate.AtEnd,
 				Parent = btn
 			})
-			sg.rows[i] = {btn = btn, label = label}
+			local tab = library:Create("Frame", {
+				AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -6, 0.5, 0),
+				Size = UDim2.new(0, 30, 0, 16),
+				BackgroundColor3 = Color3.new(1, 1, 1),
+				BackgroundTransparency = 0.9,
+				Visible = false,
+				Parent = btn
+			})
+			corner(tab, 5)
+			library:Create("TextLabel", {
+				Size = UDim2.new(1, 0, 1, 0),
+				BackgroundTransparency = 1,
+				Text = "Tab",
+				TextSize = 9,
+				Font = Enum.Font.GothamBold,
+				TextColor3 = theme.SubText,
+				Parent = tab
+			})
+			sg.rows[i] = {btn = btn, label = label, bar = bar, tab = tab}
 			btn.InputBegan:Connect(function(input)
 				if input.UserInputType == moveInput then
 					sg.cursor = i
@@ -6554,7 +6793,7 @@ local function createBox(option, parent)
 				acceptSuggest(name, option.suggestSubmit ~= false)
 			end)
 		end
-		sg.h = #items * 28 + 6
+		sg.h = #items * 30 + 6
 		local w = math.max(80, main.AbsoluteSize.X / library.uiScale)
 		if sg.opt.open then
 			local x, y = popupPosition(main, w, sg.h, 0)
@@ -6692,6 +6931,7 @@ local function createBox(option, parent)
 		focused = true
 		sg.picked = false
 		focusM:Goal(1)
+		startSpin()
 		if option.clearOnFocus and not option.readonly then inputvalue.Text = "" end
 		if option.selectOnFocus then
 			pcall(function()
@@ -6752,6 +6992,7 @@ local function createBox(option, parent)
 	attachTooltip(main, option)
 	onTheme(function()
 		refreshMessage(true)
+		refreshCounter()
 		paintRows()
 	end)
 
@@ -6771,8 +7012,7 @@ local function createBox(option, parent)
 		input = function() return inputvalue.Text end,
 		error = function() refreshMessage() end,
 		icon = function()
-			if icon then icon.holder:Destroy() end
-			icon, shift = rowIcon(option, main, 12, 0, 0)
+			buildIcon()
 			layout()
 			paint()
 		end,
@@ -6816,6 +7056,7 @@ local function createBox(option, parent)
 		focused = function() return focused end,
 		destroy = function()
 			liveToken = liveToken + 1
+			stopSpin()
 			if option.numeric then lockScroll(parent, false) end
 			if boxKeys.active == onKey then boxKeys.active = nil end
 			closeSuggest()
@@ -7170,155 +7411,339 @@ local function colorApi(option)
 end
 
 --============================== COLOR: BẢNG CHỌN MÀU ==============================
+--[[ GIAO DIỆN MỚI "COLOR STUDIO"
+	- Đầu bảng: dải xem trước lớn (bấm để sao chép mã), có nút tròn "Was" để quay về màu lúc mở bảng.
+	- Cả tấm bảng được nhuộm nhẹ bởi màu đang chọn (bloom), vùng SV có con trỏ dạng kính ngắm.
+	- Thanh Hue / Alpha nằm DỌC bên phải vùng SV, núm kéo hình viên thuốc.
+	- Chế độ HEX / RGB / HSV là tab chữ có gạch chân trượt; ô nhập là viên thuốc có thẻ kênh màu (R G B...).
+	- Bảng màu có sẵn + màu gần đây là các chấm tròn; hàng nút dưới cùng là nút "ma" (không viền).
+	Logic (undo, live / apply, rainbow, recent, palette, API) giữ nguyên. ]]
 local function createColorPopup(option, rowUi)
 	local W = WIDTH
-	local PADX = 10
+	local PADX = 12
 	local IW = W - PADX * 2
 	local wrapper, body, scale = createPopup(W, 300)
 	local cur = {h = option._h, s = option._s, v = option._v, a = option.alpha}
 	local mode = option.mode
 	local popup = {}
-	local fieldH = library._pick(32, 28, 30)
-	local btnH = library._pick(32, 28, 30)
-	local tabH = library._pick(26, 22, 24)
-	local barH = library._pick(18, 12, 16)
-	local K = library._pick(20, 16, 18)
+	local origin = {c = option.color, a = option.alpha}
+	local fieldH = library._pick(32, 28, 28)
+	local btnH = library._pick(32, 28, 28)
+	local tabH = library._pick(28, 22, 22)
+	local barW = library._pick(18, 14, 14) --bề rộng thanh Hue / Alpha dọc
+	local barGap = 10
+	local K = library._pick(20, 16, 16) --đường kính con trỏ SV
+	local HERO_H = library._pick(50, 46, 44)
 	local hasAlpha = option.alphaEnabled
 	local totalH = 300
 	local fieldsY = 0
+	local copied = false
 	local userSet, dragSet, applyColor, commitFromCur, finishUser
 
 	local function isLive()
 		return option.live ~= false or option.rainbow == true
 	end
+	local function round(obj)
+		return library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = obj})
+	end
+	local function seq(a, b)
+		return NumberSequence.new(a, b)
+	end
+	local WHITE = Color3.new(1, 1, 1)
+
+	--============ nền nhuộm màu (bloom) ============
+	local bloom = library:Create("Frame", {
+		Name = "Bloom",
+		Size = UDim2.new(1, 0, 0, 190),
+		BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v),
+		Parent = body
+	})
+	corner(bloom, 10)
+	library:Create("UIGradient", {Rotation = 90, Transparency = seq(0.8, 1), Parent = bloom})
+
+	--============ dải xem trước (hero) ============
+	local hero = library:Create("TextButton", {
+		Name = "Hero",
+		Position = UDim2.new(0, PADX, 0, PADX),
+		Size = UDim2.new(0, IW, 0, HERO_H),
+		BackgroundTransparency = 1,
+		Parent = body
+	})
+	local heroBase, heroFill
+	if hasAlpha then
+		heroBase = library:Create("Frame", {
+			Name = "Checker",
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundColor3 = Color3.fromRGB(212, 212, 212),
+			Parent = hero
+		})
+		corner(heroBase, 12)
+		--nền caro: bỏ các ô nằm trong 4 góc bo (Roblox không cắt ô con theo UICorner)
+		local cell = 8
+		for r = 0, math.ceil(HERO_H / cell) - 1 do
+			for c = 0, math.ceil(IW / cell) - 1 do
+				if (r + c) % 2 == 0 then
+					local x, y = c * cell, r * cell
+					local cw, chh = math.min(cell, IW - x), math.min(cell, HERO_H - y)
+					local inX = x < 12 or x + cw > IW - 12
+					local inY = y < 12 or y + chh > HERO_H - 12
+					if not (inX and inY) then
+						library:Create("Frame", {
+							Position = UDim2.new(0, x, 0, y),
+							Size = UDim2.new(0, cw, 0, chh),
+							BackgroundColor3 = Color3.fromRGB(150, 150, 150),
+							Parent = heroBase
+						})
+					end
+				end
+			end
+		end
+		heroFill = library:Create("Frame", {
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v),
+			Parent = heroBase
+		})
+		corner(heroFill, 12)
+	else
+		heroBase = library:Create("Frame", {
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v),
+			Parent = hero
+		})
+		corner(heroBase, 12)
+		heroFill = heroBase
+	end
+	local heroLine = stroke(heroBase, WHITE, 1, 0.86)
+	local gloss = library:Create("Frame", {
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundColor3 = WHITE,
+		Parent = hero
+	})
+	corner(gloss, 12)
+	library:Create("UIGradient", {Rotation = 120, Transparency = seq(0.82, 1), Parent = gloss})
+	local vignette = library:Create("Frame", {
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		Parent = hero
+	})
+	corner(vignette, 12)
+	library:Create("UIGradient", {Rotation = 90, Transparency = seq(1, 0.78), Parent = vignette})
+
+	local WAS = HERO_H - 24
+	local heroHex = library:Create("TextLabel", {
+		Position = UDim2.new(0, 14, 0.5, -15),
+		Size = UDim2.new(1, -(14 + 12 + WAS + 8), 0, 17),
+		BackgroundTransparency = 1,
+		Text = "",
+		TextSize = 15,
+		Font = Enum.Font.GothamBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = hero
+	})
+	local heroSub = library:Create("TextLabel", {
+		Position = UDim2.new(0, 14, 0.5, 4),
+		Size = UDim2.new(1, -(14 + 12 + WAS + 8), 0, 12),
+		BackgroundTransparency = 1,
+		Text = "",
+		TextSize = 10,
+		Font = Enum.Font.GothamMedium,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = hero
+	})
+
+	--nút tròn "Was": màu lúc mở bảng, bấm để quay về
+	local wasBtn = library:Create("TextButton", {
+		Name = "Was",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -12, 0, 6),
+		Size = UDim2.new(0, WAS, 0, WAS),
+		BackgroundColor3 = origin.c,
+		Parent = hero
+	})
+	round(wasBtn)
+	stroke(wasBtn, WHITE, 2, 0.15)
+	local wasLbl = library:Create("TextLabel", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(1, -12 - WAS / 2, 0, 6 + WAS + 2),
+		Size = UDim2.new(0, 44, 0, 10),
+		BackgroundTransparency = 1,
+		Text = labelOf(option, "was", "Was"),
+		TextSize = 9,
+		Font = Enum.Font.GothamBold,
+		Parent = hero
+	})
 
 	--============ vùng chọn saturation / value ============
+	local svH = library._pick(120, 104, 100)
+	local SVW = IW - (barW + barGap) * (hasAlpha and 2 or 1)
 	local sv = library:Create("Frame", {
 		Name = "SV",
-		Position = UDim2.new(0, PADX, 0, PADX),
-		Size = UDim2.new(0, IW, 0, 108),
+		Position = UDim2.new(0, PADX, 0, 0),
+		Size = UDim2.new(0, SVW, 0, svH),
 		BackgroundColor3 = Color3.fromHSV(cur.h, 1, 1),
 		Parent = body
 	})
-	corner(sv, 8)
+	corner(sv, 10)
 	local white = library:Create("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
-		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundColor3 = WHITE,
 		Parent = sv
 	})
-	corner(white, 8)
-	library:Create("UIGradient", {Transparency = NumberSequence.new(0, 1), Rotation = 0, Parent = white})
+	corner(white, 10)
+	library:Create("UIGradient", {Transparency = seq(0, 1), Rotation = 0, Parent = white})
 	local black = library:Create("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundColor3 = Color3.new(0, 0, 0),
 		Parent = sv
 	})
-	corner(black, 8)
-	library:Create("UIGradient", {Transparency = NumberSequence.new(1, 0), Rotation = 90, Parent = black})
-	stroke(sv, theme.Fill, 1, 0.88)
+	corner(black, 10)
+	library:Create("UIGradient", {Transparency = seq(1, 0), Rotation = 90, Parent = black})
+	stroke(sv, WHITE, 1, 0.88)
 
-	local svShadow = library:Create("Frame", {
+	--con trỏ dạng kính ngắm: vòng ngoài tối + vòng trắng + chấm giữa; kéo thì phóng to và đổ màu
+	local svDark = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(cur.s, 0, 1 - cur.v, 0),
-		Size = UDim2.new(0, K + 6, 0, K + 6),
-		BackgroundColor3 = Color3.new(0, 0, 0),
-		BackgroundTransparency = 0.6,
+		Size = UDim2.new(0, K + 5, 0, K + 5),
+		BackgroundTransparency = 1,
 		Parent = sv
 	})
-	library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = svShadow})
+	round(svDark)
+	stroke(svDark, Color3.new(0, 0, 0), 1, 0.45)
 	local svKnob = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(cur.s, 0, 1 - cur.v, 0),
 		Size = UDim2.new(0, K, 0, K),
 		BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v),
+		BackgroundTransparency = 1,
 		Parent = sv
 	})
-	library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = svKnob})
-	stroke(svKnob, Color3.new(1, 1, 1), 2.5, 0)
+	round(svKnob)
+	stroke(svKnob, WHITE, 2, 0)
+	local svDot = library:Create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		Size = UDim2.new(0, 4, 0, 4),
+		BackgroundColor3 = WHITE,
+		Parent = svKnob
+	})
+	round(svDot)
 	local knobM = motor(0, function(v)
-		local k = math.floor(K + 4 * c01(v) + 0.5)
+		local t = c01(v)
+		local k = math.floor(K + 6 * t + 0.5)
 		svKnob.Size = UDim2.new(0, k, 0, k)
-		svShadow.Size = UDim2.new(0, k + 6, 0, k + 6)
+		svDark.Size = UDim2.new(0, k + 5, 0, k + 5)
+		svKnob.BackgroundTransparency = 1 - 0.9 * t
+		svDot.BackgroundTransparency = t
 	end, 26, 0.8)
 
-	--============ thanh hue ============
+	--============ thanh hue (dọc) ============
+	local function pillKnob(track)
+		local k = library:Create("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Size = UDim2.new(0, barW + 8, 0, library._pick(12, 10, 10)),
+			BackgroundColor3 = WHITE,
+			Parent = track
+		})
+		round(k)
+		stroke(k, WHITE, 2, 0)
+		stroke(k, Color3.new(0, 0, 0), 1, 1) --giữ chỗ để đồng bộ độ dày khi thay đổi theme
+		return k
+	end
 	local hue = library:Create("Frame", {
 		Name = "Hue",
-		Size = UDim2.new(0, IW, 0, barH),
-		BackgroundColor3 = Color3.new(1, 1, 1),
+		Size = UDim2.new(0, barW, 0, svH),
+		BackgroundColor3 = WHITE,
 		Parent = body
 	})
-	corner(hue, barH / 2)
+	round(hue)
 	local keypoints = {}
 	for i = 0, 6 do
 		keypoints[#keypoints + 1] = ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(i == 6 and 0 or i / 6, 1, 1))
 	end
-	library:Create("UIGradient", {Color = ColorSequence.new(keypoints), Parent = hue})
-	local hueKnob = library:Create("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(cur.h, 0, 0.5, 0),
-		Size = UDim2.new(0, barH + 6, 0, barH + 6),
-		BackgroundColor3 = Color3.fromHSV(cur.h, 1, 1),
-		Parent = hue
-	})
-	library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = hueKnob})
-	stroke(hueKnob, Color3.new(1, 1, 1), 2.5, 0)
+	library:Create("UIGradient", {Color = ColorSequence.new(keypoints), Rotation = 90, Parent = hue})
+	local hueKnob = pillKnob(hue)
+	hueKnob.Position = UDim2.new(0.5, 0, cur.h, 0)
+	hueKnob.BackgroundColor3 = Color3.fromHSV(cur.h, 1, 1)
 
-	--============ thanh alpha (nền caro) ============
+	--============ thanh alpha (dọc, nền caro) ============
 	local alphaBase, alphaFill, alphaKnob
 	if hasAlpha then
-		alphaBase = checker(body, IW, barH, 6, barH / 2, "ends")
-		alphaBase.Name = "Alpha"
+		alphaBase = library:Create("Frame", {
+			Name = "Alpha",
+			Size = UDim2.new(0, barW, 0, svH),
+			BackgroundColor3 = Color3.fromRGB(212, 212, 212),
+			ClipsDescendants = true,
+			Parent = body
+		})
+		round(alphaBase)
+		local cell = math.max(5, math.floor(barW / 2))
+		local cols, rows = math.ceil(barW / cell), math.ceil(svH / cell)
+		for r = 0, rows - 1 do
+			for c = 0, cols - 1 do
+				if (r + c) % 2 == 0 then
+					local x, y = c * cell, r * cell
+					local cw, chh = math.min(cell, barW - x), math.min(cell, svH - y)
+					if y >= barW / 2 and y + chh <= svH - barW / 2 then --bỏ ô nằm ở hai đầu bo tròn
+						library:Create("Frame", {
+							Position = UDim2.new(0, x, 0, y),
+							Size = UDim2.new(0, cw, 0, chh),
+							BackgroundColor3 = Color3.fromRGB(150, 150, 150),
+							Parent = alphaBase
+						})
+					end
+				end
+			end
+		end
 		alphaFill = library:Create("Frame", {
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v),
 			Parent = alphaBase
 		})
-		corner(alphaFill, barH / 2)
-		library:Create("UIGradient", {Transparency = NumberSequence.new(1, 0), Parent = alphaFill})
-		alphaKnob = library:Create("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.new(cur.a, 0, 0.5, 0),
-			Size = UDim2.new(0, barH + 6, 0, barH + 6),
-			BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v),
-			Parent = alphaBase
-		})
-		library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = alphaKnob})
-		stroke(alphaKnob, Color3.new(1, 1, 1), 2.5, 0)
+		round(alphaFill)
+		library:Create("UIGradient", {Transparency = seq(0, 1), Rotation = 90, Parent = alphaFill})
+		alphaKnob = pillKnob(alphaBase)
+		alphaKnob.Position = UDim2.new(0.5, 0, 1 - cur.a, 0)
+		alphaKnob.BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v)
 	end
 
-	--============ tab HEX / RGB / HSV ============
+	--============ tab HEX / RGB / HSV (chữ + gạch chân trượt) ============
 	local tabs = library:Create("Frame", {
 		Size = UDim2.new(0, IW, 0, tabH),
-		BackgroundColor3 = theme.Fill,
-		BackgroundTransparency = theme.FillAlpha,
+		BackgroundTransparency = 1,
 		Parent = body
 	})
-	corner(tabs, 7)
-	local tabStroke = stroke(tabs, theme.Fill, 1, theme.LineAlpha)
-	local tw = (IW - 4) / 3
-	local tabInd = library:Create("Frame", {
-		Position = UDim2.new(0, 2, 0, 2),
-		Size = UDim2.new(0, tw, 1, -4),
-		BackgroundColor3 = theme.Fill,
-		BackgroundTransparency = 0.82,
+	library:Create("Frame", {
+		Position = UDim2.new(0, 0, 1, -1),
+		Size = UDim2.new(1, 0, 0, 1),
+		BackgroundColor3 = WHITE,
+		BackgroundTransparency = 0.93,
 		Parent = tabs
 	})
-	corner(tabInd, 5)
+	local tw = IW / 3
+	local tabInd = library:Create("Frame", {
+		Size = UDim2.new(0, 22, 0, 2),
+		BackgroundColor3 = WHITE,
+		Parent = tabs
+	})
+	corner(tabInd, 1)
+	accentGradient(tabInd, 0)
 	local modes = {"HEX", "RGB", "HSV"}
 	local modeIndex = 1
 	for i, m in ipairs(modes) do
 		if m == mode then modeIndex = i end
 	end
 	local tabM = motor(modeIndex - 1, function(v)
-		tabInd.Position = UDim2.new(0, 2 + v * tw, 0, 2)
+		tabInd.Position = UDim2.new(0, v * tw + (tw - 22) / 2, 1, -2)
 	end, 22, 1)
 	local tabBtns = {}
 	local setMode
 	for i, m in ipairs(modes) do
 		local b = library:Create("TextButton", {
-			Position = UDim2.new(0, 2 + (i - 1) * tw, 0, 0),
-			Size = UDim2.new(0, tw, 1, 0),
+			Position = UDim2.new(0, (i - 1) * tw, 0, 0),
+			Size = UDim2.new(0, tw, 1, -2),
 			BackgroundTransparency = 1,
 			Text = labelOf(option, string.lower(m), m),
 			TextSize = 11,
@@ -7330,53 +7755,40 @@ local function createColorPopup(option, rowUi)
 		tabBtns[m] = b
 	end
 
-	--============ xem trước + ô nhập ============
-	local previewBase, previewFill
-	if hasAlpha then
-		previewBase = checker(body, fieldH, fieldH, 7, 7, "corners")
-		previewFill = library:Create("Frame", {
-			Size = UDim2.new(1, 0, 1, 0),
-			BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v),
-			Parent = previewBase
-		})
-		corner(previewFill, 7)
-	else
-		previewBase = library:Create("Frame", {
-			Size = UDim2.new(0, fieldH, 0, fieldH),
-			BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v),
-			Parent = body
-		})
-		corner(previewBase, 7)
-		previewFill = previewBase
-	end
-	stroke(previewBase, theme.Fill, 1, 0.8)
-
+	--============ ô nhập (viên thuốc có thẻ kênh) ============
 	local fields = {}
-	local function makeField(letter, onCommit, extraRight)
+	local function makeField(letter, onCommit, badgeColor)
 		local holder = library:Create("Frame", {
 			Size = UDim2.new(0, 40, 0, fieldH),
-			BackgroundColor3 = theme.Fill,
-			BackgroundTransparency = theme.FillAlpha,
+			BackgroundColor3 = WHITE,
+			BackgroundTransparency = 0.94,
 			Visible = false,
 			Parent = body
 		})
-		corner(holder, 6)
-		local st = stroke(holder, theme.Fill, 1, theme.LineAlpha)
-		local lw = letter == "#" and 16 or 18
-		library:Create("TextLabel", {
-			Position = UDim2.new(0, 7, 0, 0),
-			Size = UDim2.new(0, lw, 1, 0),
-			BackgroundTransparency = 1,
-			Text = letter,
-			TextSize = 10,
-			Font = Enum.Font.GothamBold,
-			TextColor3 = theme.Muted,
-			TextXAlignment = Enum.TextXAlignment.Left,
+		corner(holder, 9)
+		local st = stroke(holder, WHITE, 1, 0.92)
+		local bw = 16
+		local badge = library:Create("Frame", {
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 5, 0.5, 0),
+			Size = UDim2.new(0, bw, 0, 16),
+			BackgroundColor3 = badgeColor or WHITE,
+			BackgroundTransparency = 0.12,
 			Parent = holder
 		})
+		corner(badge, 5)
+		library:Create("TextLabel", {
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			Text = letter,
+			TextSize = 9,
+			Font = Enum.Font.GothamBold,
+			TextColor3 = Color3.fromRGB(12, 12, 12),
+			Parent = badge
+		})
 		local box = library:Create("TextBox", {
-			Position = UDim2.new(0, 7 + lw, 0, 0),
-			Size = UDim2.new(1, -(7 + lw + (extraRight or 6)), 1, 0),
+			Position = UDim2.new(0, 5 + bw + 5, 0, 0),
+			Size = UDim2.new(1, -(5 + bw + 5 + 4), 1, 0),
 			BackgroundTransparency = 1,
 			Text = "",
 			TextSize = 12,
@@ -7386,16 +7798,18 @@ local function createColorPopup(option, rowUi)
 			ClipsDescendants = true,
 			Parent = holder
 		})
-		local f = {holder = holder, box = box, stroke = st, lw = lw}
+		local f = {holder = holder, box = box, stroke = st, badge = badge}
 		box.Focused:Connect(function()
 			tween(st, 0.15, {Color = theme.Accent, Transparency = 0})
+			holder.BackgroundTransparency = 0.9
 			pcall(function()
 				box.SelectionStart = 1
 				box.CursorPosition = #box.Text + 1
 			end)
 		end)
 		box.FocusLost:Connect(function()
-			tween(st, 0.15, {Color = theme.Fill, Transparency = theme.LineAlpha})
+			tween(st, 0.15, {Color = WHITE, Transparency = 0.92})
+			holder.BackgroundTransparency = 0.94
 			if not option.disabled then onCommit(box.Text) end
 		end)
 		function f.set(t)
@@ -7419,25 +7833,25 @@ local function createColorPopup(option, rowUi)
 			return
 		end
 		applyColor(c, hasAlpha and a or nil)
-	end, 36)
+	end, Color3.fromRGB(230, 230, 230))
 	local rF = makeField("R", function(text)
 		local n = numberOf(text)
 		if not n then refreshFields() return end
 		local r, g, b = rgb8(Color3.fromHSV(cur.h, cur.s, cur.v))
 		applyColor(Color3.fromRGB(math.clamp(math.floor(n + 0.5), 0, 255), g, b))
-	end)
+	end, Color3.fromRGB(255, 99, 99))
 	local gF = makeField("G", function(text)
 		local n = numberOf(text)
 		if not n then refreshFields() return end
 		local r, g, b = rgb8(Color3.fromHSV(cur.h, cur.s, cur.v))
 		applyColor(Color3.fromRGB(r, math.clamp(math.floor(n + 0.5), 0, 255), b))
-	end)
+	end, Color3.fromRGB(88, 214, 141))
 	local bF = makeField("B", function(text)
 		local n = numberOf(text)
 		if not n then refreshFields() return end
 		local r, g, b = rgb8(Color3.fromHSV(cur.h, cur.s, cur.v))
 		applyColor(Color3.fromRGB(r, g, math.clamp(math.floor(n + 0.5), 0, 255)))
-	end)
+	end, Color3.fromRGB(96, 165, 250))
 	local hF = makeField("H", function(text)
 		local n = numberOf(text)
 		if not n then refreshFields() return end
@@ -7457,57 +7871,7 @@ local function createColorPopup(option, rowUi)
 		local n = numberOf(text)
 		if not n then refreshFields() return end
 		userSet(cur.h, cur.s, cur.v, c01(n / 100))
-	end) or nil
-
-	--nút sao chép nằm trong ô hex
-	local copyBtn = library:Create("TextButton", {
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -4, 0.5, 0),
-		Size = UDim2.new(0, 28, 0, fieldH - 8),
-		BackgroundColor3 = theme.Fill,
-		BackgroundTransparency = 1,
-		Parent = hexF.holder
-	})
-	corner(copyBtn, 5)
-	local copyIcon = createIcon(copyBtn, {"lucide:copy"}, 14, theme.SubText)
-	local copyText
-	local copyW = 28
-	if not copyIcon then
-		local label = labelOf(option, "copy", "Copy")
-		copyText = library:Create("TextLabel", {
-			Size = UDim2.new(1, 0, 1, 0),
-			BackgroundTransparency = 1,
-			Text = label,
-			TextSize = 10,
-			Font = Enum.Font.GothamBold,
-			TextColor3 = theme.SubText,
-			Parent = copyBtn
-		})
-		copyW = math.max(28, measureText(label, 10, Enum.Font.GothamBold) + 12)
-		copyBtn.Size = UDim2.new(0, copyW, 0, fieldH - 8)
-	end
-	hexF.box.Size = UDim2.new(1, -(7 + hexF.lw + copyW + 8), 1, 0)
-	local copyHover, copyTint = false, nil
-	local function paintCopy()
-		local col = copyTint or (copyHover and theme.Text or theme.SubText)
-		copyBtn.BackgroundTransparency = copyHover and 0.88 or 1
-		paintIcon(copyIcon, col)
-		if copyText then copyText.TextColor3 = col end
-	end
-	interact(copyBtn, function(h)
-		copyHover = h
-		paintCopy()
-	end)
-	copyBtn.Activated:Connect(function()
-		if option:Copy() then
-			copyTint = SUCCESS
-			paintCopy()
-			task.delay(1.1, function()
-				copyTint = nil
-				if not option.destroyed then paintCopy() end
-			end)
-		end
-	end)
+	end, Color3.fromRGB(200, 200, 200)) or nil
 
 	refreshFields = function()
 		local c = Color3.fromHSV(cur.h, cur.s, cur.v)
@@ -7520,25 +7884,26 @@ local function createColorPopup(option, rowUi)
 		sF.set(tostring(math.floor(cur.s * 100 + 0.5)))
 		vF.set(tostring(math.floor(cur.v * 100 + 0.5)))
 		if aF then aF.set(tostring(math.floor(cur.a * 100 + 0.5))) end
+		--thẻ H / S / V đổi theo màu đang chọn
+		hF.badge.BackgroundColor3 = Color3.fromHSV(cur.h, 1, 1)
+		sF.badge.BackgroundColor3 = c:Lerp(WHITE, 0.45)
+		vF.badge.BackgroundColor3 = c:Lerp(Color3.new(0, 0, 0), 0.35):Lerp(WHITE, 0.25)
 	end
 
 	local function layoutFields()
-		local fx = PADX + fieldH + 6
-		local fw = IW - fieldH - 6
-		previewBase.Position = UDim2.new(0, PADX, 0, fieldsY)
 		for _, f in ipairs(fields) do f.holder.Visible = false end
 		if mode == "HEX" then
 			hexF.holder.Visible = true
-			hexF.holder.Position = UDim2.new(0, fx, 0, fieldsY)
-			hexF.holder.Size = UDim2.new(0, fw, 0, fieldH)
+			hexF.holder.Position = UDim2.new(0, PADX, 0, fieldsY)
+			hexF.holder.Size = UDim2.new(0, IW, 0, fieldH)
 		else
 			local list = mode == "RGB" and {rF, gF, bF} or {hF, sF, vF}
 			if aF then list[#list + 1] = aF end
 			local n = #list
-			local w = math.floor((fw - (n - 1) * 4) / n)
+			local w = math.floor((IW - (n - 1) * 4) / n)
 			for i, f in ipairs(list) do
 				f.holder.Visible = true
-				f.holder.Position = UDim2.new(0, fx + (i - 1) * (w + 4), 0, fieldsY)
+				f.holder.Position = UDim2.new(0, PADX + (i - 1) * (w + 4), 0, fieldsY)
 				f.holder.Size = UDim2.new(0, w, 0, fieldH)
 			end
 		end
@@ -7548,8 +7913,6 @@ local function createColorPopup(option, rowUi)
 		for _, m in ipairs(modes) do
 			tabBtns[m].TextColor3 = m == mode and theme.Text or theme.SubText
 		end
-		tabStroke.Color = theme.Fill
-		tabInd.BackgroundColor3 = theme.Fill
 	end
 
 	setMode = function(m)
@@ -7563,10 +7926,10 @@ local function createColorPopup(option, rowUi)
 		refreshFields()
 	end
 
-	--============ bảng màu có sẵn + màu gần đây ============
-	local gap = library._pick(5, 4, 4)
+	--============ bảng màu có sẵn + màu gần đây (chấm tròn) ============
+	local gap = library._pick(7, 6, 6)
 	local cols = library._pick(8, 10, 8)
-	local sw = math.floor((IW - (cols - 1) * gap) / cols) --ô màu tự co giãn cho vừa đúng chiều rộng
+	local sw = math.floor((IW - (cols - 1) * gap) / cols) --chấm tự co giãn cho vừa đúng chiều rộng
 	local paletteBtns, recentBtns = {}, {}
 	local recentCaption = library:Create("TextLabel", {
 		Size = UDim2.new(0, IW, 0, 11),
@@ -7587,9 +7950,18 @@ local function createColorPopup(option, rowUi)
 			Visible = false,
 			Parent = body
 		})
-		corner(btn, 5)
-		local st = stroke(btn, theme.Fill, 1, 0.85)
-		local e = {btn = btn, stroke = st, color = col, hover = false}
+		round(btn)
+		local st = stroke(btn, WHITE, 1, 0.85)
+		local mark = library:Create("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			Size = UDim2.new(0, 6, 0, 6),
+			BackgroundColor3 = onColor(col),
+			Visible = false,
+			Parent = btn
+		})
+		round(mark)
+		local e = {btn = btn, stroke = st, mark = mark, color = col, hover = false}
 		interact(btn, function(h)
 			e.hover = h
 			popup.paletteMark()
@@ -7605,9 +7977,10 @@ local function createColorPopup(option, rowUi)
 		for _, list in ipairs({paletteBtns, recentBtns}) do
 			for _, e in ipairs(list) do
 				local on = sameColor(e.color, c)
-				e.stroke.Color = on and theme.Accent or theme.Fill
+				e.stroke.Color = on and theme.Accent or WHITE
 				e.stroke.Thickness = on and 2 or 1
-				e.stroke.Transparency = on and 0 or (e.hover and 0.5 or 0.85)
+				e.stroke.Transparency = on and 0 or (e.hover and 0.45 or 0.85)
+				e.mark.Visible = on
 			end
 		end
 	end
@@ -7637,16 +8010,62 @@ local function createColorPopup(option, rowUi)
 		end
 	end
 
-	--============ nút dưới cùng ============
-	local resetBtn = miniButton(body, labelOf(option, "reset", "Reset"), 0, 0, 10, btnH, false)
-	local undoBtn = miniButton(body, labelOf(option, "undo", "Undo"), 0, 0, 10, btnH, false)
+	--============ hàng nút dưới cùng ============
+	--nút "ma": không viền, chỉ sáng nền khi rê / nhấn
+	local function ghostButton(text)
+		local hoverV, pressV = 0, 0
+		local ctl = {}
+		local btn = library:Create("TextButton", {
+			Size = UDim2.new(0, 10, 0, btnH),
+			BackgroundColor3 = WHITE,
+			BackgroundTransparency = 1,
+			Parent = body
+		})
+		corner(btn, 9)
+		local label = library:Create("TextLabel", {
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			Text = text,
+			TextSize = 11,
+			Font = Enum.Font.GothamSemibold,
+			Parent = btn
+		})
+		local grad = library:Create("UIGradient", {Color = ColorSequence.new(keypoints), Enabled = false, Parent = label})
+		local function paint()
+			btn.BackgroundTransparency = c01(mix(mix(1, 0.93, hoverV), 0.86, pressV))
+			label.TextColor3 = ctl.tint or theme.SubText:Lerp(theme.Text, c01(math.max(hoverV, pressV)))
+		end
+		local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
+		local pressM = motor(0, function(v) pressV = v; paint() end, 26, 1)
+		interact(btn, function(h, d)
+			hoverM:Goal(h and 1 or 0)
+			pressM:Goal(d and 1 or 0)
+		end)
+		ctl.button, ctl.label, ctl.paint, ctl.grad = btn, label, paint, grad
+		return ctl
+	end
+
+	local resetBtn = ghostButton(labelOf(option, "reset", "Reset"))
+	local undoBtn = ghostButton(labelOf(option, "undo", "Undo"))
+	local rainbowBtn = ghostButton(labelOf(option, "rainbow", "Rainbow"))
 	local applyBtn = miniButton(body, labelOf(option, "apply", "Apply"), 0, 0, 10, btnH, true)
-	local rainbowBtn = miniButton(body, labelOf(option, "rainbow", "Rainbow"), 0, 0, 10, btnH, false)
+	local dividers = {}
+	for i = 1, 2 do
+		dividers[i] = library:Create("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Size = UDim2.new(0, 1, 0, btnH - 12),
+			BackgroundColor3 = WHITE,
+			BackgroundTransparency = 0.92,
+			Parent = body
+		})
+	end
 
 	function popup.paintButtons()
 		undoBtn.label.TextTransparency = option:CanUndo() and 0 or 0.55
-		rainbowBtn.tint = option.rainbow and Color3.fromHSV(cur.h, 0.7, 1) or nil
+		rainbowBtn.tint = option.rainbow and WHITE or nil
+		rainbowBtn.grad.Enabled = option.rainbow == true
 		rainbowBtn.paint()
+		undoBtn.paint()
 		applyBtn.button.Visible = not isLive()
 	end
 
@@ -7672,17 +8091,34 @@ local function createColorPopup(option, rowUi)
 		local pure = Color3.fromHSV(cur.h, 1, 1)
 		sv.BackgroundColor3 = pure
 		local p = UDim2.new(cur.s, 0, 1 - cur.v, 0)
-		svKnob.Position, svShadow.Position = p, p
+		svKnob.Position, svDark.Position = p, p
 		svKnob.BackgroundColor3 = c
-		hueKnob.Position = UDim2.new(cur.h, 0, 0.5, 0)
+		hueKnob.Position = UDim2.new(0.5, 0, cur.h, 0)
 		hueKnob.BackgroundColor3 = pure
 		if alphaBase then
 			alphaFill.BackgroundColor3 = c
-			alphaKnob.Position = UDim2.new(cur.a, 0, 0.5, 0)
+			alphaKnob.Position = UDim2.new(0.5, 0, 1 - cur.a, 0)
 			alphaKnob.BackgroundColor3 = c
 		end
-		previewFill.BackgroundColor3 = c
-		previewFill.BackgroundTransparency = hasAlpha and (1 - cur.a) or 0
+		bloom.BackgroundColor3 = c
+		heroFill.BackgroundColor3 = c
+		heroFill.BackgroundTransparency = hasAlpha and (1 - cur.a) or 0
+		--chữ trên dải xem trước đổi sáng / tối theo màu nền (có tính độ trong suốt)
+		local shown = hasAlpha and c:Lerp(Color3.fromRGB(22, 22, 22), 1 - cur.a) or c
+		local tcol = onColor(shown)
+		local r, g, b = rgb8(c)
+		heroHex.Text = copied and labelOf(option, "copied", "Copied") or ("#" .. hexOf(c, hasAlpha and cur.a or nil))
+		heroHex.TextColor3 = tcol
+		local sub = string.format("%d, %d, %d", r, g, b)
+		if hasAlpha then sub = sub .. string.format("  •  %d%%", math.floor(cur.a * 100 + 0.5)) end
+		heroSub.Text = sub
+		heroSub.TextColor3 = tcol
+		heroSub.TextTransparency = 0.35
+		heroLine.Color = tcol
+		wasLbl.TextColor3 = tcol
+		wasLbl.TextTransparency = 0.25
+		wasBtn.BackgroundColor3 = origin.c
+		wasBtn.BackgroundTransparency = hasAlpha and (1 - origin.a) or 0
 		refreshFields()
 		popup.paletteMark()
 		popup.paintButtons()
@@ -7708,32 +8144,33 @@ local function createColorPopup(option, rowUi)
 		local footH = live and btnH or (btnH * 2 + 6)
 
 		local function total(svh, showPal, showRec)
-			local t = PADX + svh + 8 + barH + (hasAlpha and (8 + barH) or 0) + 10 + tabH + 6 + fieldH + 10 + footH + PADX
-			if showPal and palH > 0 then t = t + 8 + palH end
-			if showRec and recH > 0 then t = t + 6 + recH end
+			local t = PADX + HERO_H + 10 + svh + 10 + tabH + 8 + fieldH + 10 + footH + PADX
+			if showPal and palH > 0 then t = t + 12 + palH end
+			if showRec and recH > 0 then t = t + 8 + recH end
 			return t
 		end
-		local svh = library._pick(120, 108, 108)
+		local svh = library._pick(120, 104, 100)
 		local showPal, showRec = true, true
 		if total(svh, true, true) > avail then showRec = false end
 		if total(svh, true, showRec) > avail then showPal, showRec = false, false end
 		local t = total(svh, showPal, showRec)
-		if t > avail then svh = math.max(64, svh - (t - avail)) end
+		if t > avail then svh = math.max(56, svh - (t - avail)) end
+		svH = svh
 
 		local y = PADX
+		hero.Position = UDim2.new(0, PADX, 0, y)
+		y = y + HERO_H + 10
 		sv.Position = UDim2.new(0, PADX, 0, y)
-		sv.Size = UDim2.new(0, IW, 0, svh)
-		y = y + svh + 8
-		hue.Position = UDim2.new(0, PADX, 0, y)
-		y = y + barH
+		sv.Size = UDim2.new(0, SVW, 0, svh)
+		hue.Position = UDim2.new(0, PADX + SVW + barGap, 0, y)
+		hue.Size = UDim2.new(0, barW, 0, svh)
 		if alphaBase then
-			y = y + 8
-			alphaBase.Position = UDim2.new(0, PADX, 0, y)
-			y = y + barH
+			alphaBase.Position = UDim2.new(0, PADX + SVW + barGap + barW + barGap, 0, y)
+			alphaBase.Size = UDim2.new(0, barW, 0, svh)
 		end
-		y = y + 10
+		y = y + svh + 10
 		tabs.Position = UDim2.new(0, PADX, 0, y)
-		y = y + tabH + 6
+		y = y + tabH + 8
 		fieldsY = y
 		layoutFields()
 		y = y + fieldH
@@ -7743,30 +8180,30 @@ local function createColorPopup(option, rowUi)
 			if i <= showPalN then
 				local r, c = math.floor((i - 1) / cols), (i - 1) % cols
 				e.btn.Visible = true
-				e.btn.Position = UDim2.new(0, PADX + c * (sw + gap), 0, y + 8 + r * (sw + gap))
+				e.btn.Position = UDim2.new(0, PADX + c * (sw + gap), 0, y + 12 + r * (sw + gap))
 			else
 				e.btn.Visible = false
 			end
 		end
-		if showPalN > 0 then y = y + 8 + palH end
+		if showPalN > 0 then y = y + 12 + palH end
 
 		local showRecN = (showRec and recH > 0) and recN or 0
 		recentCaption.Visible = showRecN > 0
 		for i, e in ipairs(recentBtns) do
 			if i <= showRecN then
 				e.btn.Visible = true
-				e.btn.Position = UDim2.new(0, PADX + (i - 1) * (sw + gap), 0, y + 6 + 13)
+				e.btn.Position = UDim2.new(0, PADX + (i - 1) * (sw + gap), 0, y + 8 + 13)
 			else
 				e.btn.Visible = false
 			end
 		end
 		if showRecN > 0 then
-			recentCaption.Position = UDim2.new(0, PADX, 0, y + 6)
-			y = y + 6 + recH
+			recentCaption.Position = UDim2.new(0, PADX, 0, y + 8)
+			y = y + 8 + recH
 		end
 
 		y = y + 10
-		local w3 = math.floor((IW - 12) / 3)
+		local w3 = math.floor(IW / 3)
 		local rowY = y
 		if not live then
 			applyBtn.button.Position = UDim2.new(0, PADX, 0, y)
@@ -7775,8 +8212,11 @@ local function createColorPopup(option, rowUi)
 		end
 		local items = {resetBtn, undoBtn, rainbowBtn}
 		for i, b in ipairs(items) do
-			b.button.Position = UDim2.new(0, PADX + (i - 1) * (w3 + 6), 0, rowY)
-			b.button.Size = UDim2.new(0, i == 3 and (IW - 2 * (w3 + 6)) or w3, 0, btnH)
+			b.button.Position = UDim2.new(0, PADX + (i - 1) * w3, 0, rowY)
+			b.button.Size = UDim2.new(0, i == 3 and (IW - 2 * w3) or w3, 0, btnH)
+		end
+		for i, d in ipairs(dividers) do
+			d.Position = UDim2.new(0, PADX + i * w3, 0, rowY + 6)
 		end
 		totalH = rowY + btnH + PADX
 		wrapper.Size = UDim2.new(0, W, 0, totalH)
@@ -7825,6 +8265,21 @@ local function createColorPopup(option, rowUi)
 		userSet(math.min(h, 0.9999), s, v, a)
 	end
 
+	--bấm dải xem trước: sao chép mã; bấm "Was": quay về màu lúc mở bảng
+	hero.Activated:Connect(function()
+		if option:Copy() then
+			copied = true
+			popup.refresh()
+			task.delay(1.1, function()
+				copied = false
+				if not option.destroyed then popup.refresh() end
+			end)
+		end
+	end)
+	wasBtn.Activated:Connect(function()
+		if not option.disabled then applyColor(origin.c, hasAlpha and origin.a or nil) end
+	end)
+
 	--kéo SV / hue / alpha dùng chung bộ kéo của slider
 	local function svMove(input)
 		local x = c01((input.Position.X - sv.AbsolutePosition.X) / math.max(sv.AbsoluteSize.X, 1))
@@ -7832,12 +8287,12 @@ local function createColorPopup(option, rowUi)
 		dragSet(cur.h, x, 1 - y)
 	end
 	local function hueMove(input)
-		local x = c01((input.Position.X - hue.AbsolutePosition.X) / math.max(hue.AbsoluteSize.X, 1))
-		dragSet(math.min(x, 0.9999), cur.s, cur.v)
+		local y = c01((input.Position.Y - hue.AbsolutePosition.Y) / math.max(hue.AbsoluteSize.Y, 1))
+		dragSet(math.min(y, 0.9999), cur.s, cur.v)
 	end
 	local function alphaMove(input)
-		local x = c01((input.Position.X - alphaBase.AbsolutePosition.X) / math.max(alphaBase.AbsoluteSize.X, 1))
-		dragSet(cur.h, cur.s, cur.v, x)
+		local y = c01((input.Position.Y - alphaBase.AbsolutePosition.Y) / math.max(alphaBase.AbsoluteSize.Y, 1))
+		dragSet(cur.h, cur.s, cur.v, 1 - y)
 	end
 
 	local function beginDrag(mover, isSV, input)
@@ -7873,23 +8328,22 @@ local function createColorPopup(option, rowUi)
 	--============ mở / đóng ============
 	local function repaintStatic()
 		paintTabs()
-		paintCopy()
 		recentCaption.TextColor3 = theme.Muted
 		for _, f in ipairs(fields) do
-			f.holder.BackgroundColor3 = theme.Fill
-			f.holder.BackgroundTransparency = theme.FillAlpha
 			f.box.TextColor3 = theme.Text
 			if not f.box:IsFocused() then
-				f.stroke.Color = theme.Fill
-				f.stroke.Transparency = theme.LineAlpha
+				f.stroke.Color = WHITE
+				f.stroke.Transparency = 0.92
 			end
 		end
 		popup.paletteMark()
+		popup.paintButtons()
 	end
 	onTheme(repaintStatic)
 
 	setupPopup(option, option.main, wrapper, scale, function()
 		cur.h, cur.s, cur.v, cur.a = option._h, option._s, option._v, option.alpha
+		origin.c, origin.a = option.color, option.alpha
 		popup.refreshRecent()
 		popup.relayout()
 		popup.refresh()
@@ -7924,7 +8378,6 @@ local function createColorPopup(option, rowUi)
 	colorPopups[popup] = true
 	popup.rebuildPalette()
 	paintTabs()
-	paintCopy()
 	layoutFields()
 	refreshFields()
 	return popup
@@ -7935,28 +8388,50 @@ local function createColor(option, parent, holder)
 	option.disabled = disabled
 	option.visible = option.visible ~= false and option.Visible ~= false
 	local hoverV, openV, disV = 0, 0, 0
-	local SW_W, SW_H = library._pick(38, 34, 34), library._pick(24, 20, 22)
+	local ORB = library._pick(22, 18, 18)
+	local CHIP_H = ORB + 8
 	local popup, lazyOpen
-	local paintSwatch, paint
+	local paintOrb, paint
+	local WHITE = Color3.new(1, 1, 1)
 
 	option.main = library:Create("TextButton", {
 		Name = "Color",
 		LayoutOrder = option.position,
 		Size = UDim2.new(1, 0, 0, ROW_H),
-		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = 1,
 		Visible = option.visible,
 		Parent = parent.content
 	})
 	local main = option.main
-	corner(main, 8)
+	corner(main, 10)
 	option.Instance = main
 
-	local icon, shift = rowIcon(option, main, 10, 0.5, 0)
+	--vệt màu: khi rê / mở, cả dòng được nhuộm nhẹ bằng màu đang chọn (đậm dần về phía chip)
+	local wash = library:Create("Frame", {
+		Name = "Wash",
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundColor3 = option.color,
+		BackgroundTransparency = 1,
+		Parent = main
+	})
+	corner(wash, 10)
+	library:Create("UIGradient", {Transparency = NumberSequence.new(1, 0.8), Rotation = 0, Parent = wash})
+	local rail = library:Create("Frame", {
+		Name = "Rail",
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 3, 0.5, 0),
+		Size = UDim2.new(0, 3, 0, 0),
+		BackgroundColor3 = option.color,
+		Visible = false,
+		Parent = main
+	})
+	corner(rail, 2)
+
+	local icon, shift = rowIcon(option, main, 14, 0.5, 0)
 	local label = library:Create("TextLabel", {
 		Name = "Label",
-		Position = UDim2.new(0, 10 + shift, 0, 0),
-		Size = UDim2.new(1, -(SW_W + 24 + shift), 1, 0),
+		Position = UDim2.new(0, 14 + shift, 0, 0),
+		Size = UDim2.new(1, -100, 1, 0),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 13,
@@ -7964,79 +8439,137 @@ local function createColor(option, parent, holder)
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		Parent = main
 	})
+
+	--chip bên phải: viên thuốc chứa viên màu tròn (+ mã hex nếu showHex)
+	local chip = library:Create("Frame", {
+		Name = "Chip",
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -8, 0.5, 0),
+		Size = UDim2.new(0, CHIP_H, 0, CHIP_H),
+		BackgroundColor3 = WHITE,
+		BackgroundTransparency = 0.93,
+		Parent = main
+	})
+	library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = chip})
+	local chipLine = stroke(chip, WHITE, 1, 0.88)
+
+	--vòng cầu vồng (chỉ hiện khi bật rainbow)
+	local rbRing = library:Create("Frame", {
+		Name = "RainbowRing",
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, math.floor((CHIP_H - ORB) / 2) - 2, 0.5, 0),
+		Size = UDim2.new(0, ORB + 4, 0, ORB + 4),
+		BackgroundColor3 = WHITE,
+		Visible = false,
+		Parent = chip
+	})
+	library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = rbRing})
+	local rbKeys = {}
+	for i = 0, 6 do
+		rbKeys[#rbKeys + 1] = ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(i == 6 and 0 or i / 6, 0.9, 1))
+	end
+	local rbGrad = library:Create("UIGradient", {Color = ColorSequence.new(rbKeys), Parent = rbRing})
+
 	local hexLabel = library:Create("TextLabel", {
 		Name = "Hex",
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -(SW_W + 18), 0.5, 0),
-		Size = UDim2.new(0, 70, 0, 16),
+		Position = UDim2.new(0, CHIP_H + 1, 0, 0),
+		Size = UDim2.new(1, -(CHIP_H + 10), 1, 0),
 		BackgroundTransparency = 1,
 		Text = "",
 		TextSize = 11,
-		Font = Enum.Font.GothamMedium,
-		TextColor3 = theme.Muted,
-		TextXAlignment = Enum.TextXAlignment.Right,
+		Font = Enum.Font.Code,
+		TextColor3 = theme.SubText,
+		TextXAlignment = Enum.TextXAlignment.Left,
 		Visible = false,
-		Parent = main
+		Parent = chip
 	})
 
 	local swatch, swatchFill, swatchStroke
-	local function layoutLabel()
-		local hexW = option.showHex and 74 or 0
+	local function layoutRow()
+		local hexW = 0
+		if option.showHex then
+			hexW = measureText(string.rep("0", option.alphaEnabled and 9 or 7), 11, Enum.Font.Code) + 10
+		end
 		hexLabel.Visible = option.showHex == true
-		label.Position = UDim2.new(0, 10 + shift, 0, 0)
-		label.Size = UDim2.new(1, -(SW_W + 24 + shift + hexW), 1, 0)
+		chip.Size = UDim2.new(0, CHIP_H + hexW, 0, CHIP_H)
+		label.Position = UDim2.new(0, 14 + shift, 0, 0)
+		label.Size = UDim2.new(1, -(14 + shift + CHIP_H + hexW + 18), 1, 0)
 	end
 
-	--ô màu (có nền caro khi bật alpha)
-	local function buildSwatch()
+	--viên màu tròn (có nền caro khi bật alpha) + lớp bóng kính
+	local function buildOrb()
 		if swatch then swatch:Destroy() end
+		local x = math.floor((CHIP_H - ORB) / 2)
 		if option.alphaEnabled then
-			swatch = checker(main, SW_W, SW_H, 5, 6, "corners")
+			swatch = checker(chip, ORB, ORB, 5, ORB / 2, "corners")
 			swatchFill = library:Create("Frame", {
 				Size = UDim2.new(1, 0, 1, 0),
 				BackgroundColor3 = option.color,
 				Parent = swatch
 			})
-			corner(swatchFill, 6)
+			library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = swatchFill})
 		else
 			swatch = library:Create("Frame", {
-				Size = UDim2.new(0, SW_W, 0, SW_H),
+				Size = UDim2.new(0, ORB, 0, ORB),
 				BackgroundColor3 = option.color,
-				Parent = main
+				Parent = chip
 			})
-			corner(swatch, 6)
+			library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = swatch})
 			swatchFill = swatch
 		end
 		swatch.Name = "Swatch"
-		swatch.AnchorPoint = Vector2.new(1, 0.5)
-		swatch.Position = UDim2.new(1, -10, 0.5, 0)
-		swatchStroke = stroke(swatch, theme.Fill, 1, 0.8)
+		swatch.AnchorPoint = Vector2.new(0, 0.5)
+		swatch.Position = UDim2.new(0, x, 0.5, 0)
+		local gloss = library:Create("Frame", {
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundColor3 = WHITE,
+			Parent = swatch
+		})
+		library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = gloss})
+		library:Create("UIGradient", {Transparency = NumberSequence.new(0.7, 1), Rotation = 45, Parent = gloss})
+		swatchStroke = stroke(swatch, WHITE, 1, 0.8)
 		option.visualize = swatch
 		option.swatchStroke = swatchStroke
 	end
 
-	paintSwatch = function()
+	paintOrb = function()
 		swatchFill.BackgroundColor3 = option.color
 		swatchFill.BackgroundTransparency = option.alphaEnabled and (1 - option.alpha) or 0
 		hexLabel.Text = "#" .. hexOf(option.color, option.alphaEnabled and option.alpha or nil)
+		wash.BackgroundColor3 = option.color
+		rail.BackgroundColor3 = option.color
+		rbRing.Visible = option.rainbow == true
+		if option.rainbow then rbGrad.Rotation = (rbGrad.Rotation + 14) % 360 end
+		if paint then paint() end
 	end
 
 	paint = function()
 		local dis = disV
-		main.BackgroundTransparency = fade(c01(mix(1, 0.94, hoverV)), dis)
-		swatchStroke.Color = theme.Fill:Lerp(theme.Accent, c01(openV))
-		swatchStroke.Transparency = fade(c01(mix(mix(0.8, 0.5, hoverV), 0, c01(openV))), dis)
-		label.TextColor3 = theme.Dim:Lerp(theme.Text, c01(math.max(hoverV, openV)))
+		local act = c01(math.max(hoverV, openV))
+		local keep = 1 - 0.6 * dis
+		wash.BackgroundTransparency = fade(c01(1 - (hoverV * 0.6 + openV * 0.7)), dis)
+		local r = c01(hoverV * 0.5 + openV)
+		rail.Visible = r > 0.02
+		rail.Size = UDim2.new(0, 3, 0, math.floor(ROW_H * 0.5 * r + 0.5))
+		rail.BackgroundTransparency = c01(1 - keep)
+		local ringCol = option.color:Lerp(WHITE, 0.3)
+		chip.BackgroundTransparency = fade(c01(mix(0.93, 0.88, act)), dis)
+		chipLine.Color = WHITE:Lerp(ringCol, c01(openV))
+		chipLine.Transparency = fade(c01(mix(mix(0.88, 0.7, hoverV), 0.05, c01(openV))), dis)
+		if swatchStroke then
+			swatchStroke.Transparency = fade(c01(mix(0.8, 0.5, hoverV)), dis)
+		end
+		label.TextColor3 = theme.Dim:Lerp(theme.Text, act)
 		label.TextTransparency = 0.55 * dis
-		hexLabel.TextColor3 = theme.Muted
+		hexLabel.TextColor3 = theme.SubText:Lerp(theme.Text, act)
 		hexLabel.TextTransparency = 0.55 * dis
-		paintIcon(icon, theme.SubText:Lerp(theme.Text, c01(math.max(hoverV, openV))))
+		paintIcon(icon, theme.SubText:Lerp(theme.Text, act))
 		setIconTransparency(icon, 0.55 * dis)
 	end
 
-	buildSwatch()
-	layoutLabel()
-	paintSwatch()
+	buildOrb()
+	layoutRow()
+	paintOrb()
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
 	local openM = motor(0, function(v) openV = v; paint() end, 22, 1)
 	local disM = motor(disabled and 1 or 0, function(v) disV = v; paint() end, 20, 1)
@@ -8083,14 +8616,14 @@ local function createColor(option, parent, holder)
 
 	option._ui = {
 		update = function(source)
-			paintSwatch()
+			paintOrb()
 			if popup then popup.sync(source) end
 		end,
 		text = function() label.Text = option.text end,
 		icon = function()
 			if icon then icon.holder:Destroy() end
-			icon, shift = rowIcon(option, main, 10, 0.5, 0)
-			layoutLabel()
+			icon, shift = rowIcon(option, main, 14, 0.5, 0)
+			layoutRow()
 			paint()
 		end,
 		disabled = function(state)
@@ -8109,13 +8642,13 @@ local function createColor(option, parent, holder)
 			end
 		end,
 		rainbow = function()
-			paintSwatch()
+			paintOrb()
 			if popup then popup.paintButtons() end
 		end,
 		alphaMode = function()
-			buildSwatch()
-			paintSwatch()
-			paint()
+			buildOrb()
+			layoutRow()
+			paintOrb()
 			rebuildPopup()
 		end,
 		palette = function()
@@ -8128,8 +8661,8 @@ local function createColor(option, parent, holder)
 			end
 		end,
 		hex = function()
-			layoutLabel()
-			paintSwatch()
+			layoutRow()
+			paintOrb()
 		end,
 		destroy = function()
 			if popup then popup.destroy() end

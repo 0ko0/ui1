@@ -1518,419 +1518,198 @@ local function buttonApi(option)
 	preInitText(option)
 end
 
---Vệt sáng quét ngang mặt control khi bấm. Chỉ là UIGradient của chính Frame nên tự theo bo góc, không tràn ra ngoài.
---Trả về hàm chạy hiệu ứng (bỏ qua ở chế độ lite cho máy yếu).
-local function createSheen(parent, radius)
-	local sheen = library:Create("Frame", {
-		Name = "Sheen",
-		Size = UDim2.new(1, 0, 1, 0),
-		BackgroundColor3 = Color3.new(1, 1, 1),
-		BackgroundTransparency = 0,
-		Parent = parent
-	})
-	corner(sheen, radius)
-	local g = library:Create("UIGradient", {
-		Rotation = 18,
-		Offset = Vector2.new(-1, 0),
-		Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1),
-			NumberSequenceKeypoint.new(0.5, 0.8),
-			NumberSequenceKeypoint.new(1, 1),
-		}),
-		Parent = sheen
-	})
-	local function play()
-		if library.lite then return end
-		g.Offset = Vector2.new(-1, 0)
-		tween(g, 0.55, {Offset = Vector2.new(1, 0)}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	end
-	return play, g --g: để nút đang loading tự điều khiển vệt sáng chạy liên tục
+--Phần vẽ dùng chung của Toggle / Button, đặt trong library._fx để không tốn thêm biến local ở cấp file (Lua giới hạn 200 biến).
+--  ink(color)                    màu chữ / ký hiệu đặt trên nền color: nền sáng -> gần đen, nền tối -> trắng
+--  frame(parent, props, radius)  Frame bo góc, trả về (frame, UICorner)
+--  check(parent, size, zindex)   dấu tích đậm trong ô toggle, .paint(color, draw, transparency)
+library._fx = {
+	ink = function(c)
+		local luma = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B
+		return luma > 0.55 and Color3.fromRGB(10, 10, 10) or Color3.new(1, 1, 1)
+	end,
+}
+
+function library._fx.frame(parent, props, radius)
+	props.Parent = parent
+	local frame = library:Create("Frame", props)
+	return frame, corner(frame, radius)
 end
 
---Bộ hiệu ứng dùng chung của Toggle / Button, đặt trong library._fx để không tốn thêm biến local ở cấp file (Lua giới hạn 200 biến).
---  layer(parent, props, radius, gradient)       lớp phủ bo góc (+ UIGradient tuỳ chọn)
---  glow(parent, position, sizeFn, radius, spread) vầng sáng mềm nhiều lớp quanh control, .paint(color, amount, dis)
---  spot(face, host, radius)                     đốm sáng + viền sáng chạy theo con trỏ chuột, .setHover(h) / .paint(...)
---  ring(parent, position, w, h)                 vòng xung nở ra rồi tan, trả về hàm play(color, alpha)
---Ở chế độ lite (máy yếu) các hàm trả về đối tượng rỗng: ghi thuộc tính vào bảng thường, không dựng Instance,
---nên nơi gọi không cần kiểm tra nil.
-library._fx = (function()
-	local kit = {}
-	local NK = NumberSequenceKeypoint.new
-	local GLOW_W = {0.62, 0.38} --độ đậm tương đối của từng lớp, lớp trong đậm nhất
-
-	--radius: số px hoặc UDim (UDim.new(0.5, 0) = viên thuốc luôn tròn dù kích thước đổi)
-	function kit.layer(parent, props, radius, gradient)
-		if library.lite then return {} end
-		props.Parent = parent
-		local frame = library:Create("Frame", props)
-		library:Create("UICorner", {
-			CornerRadius = typeof(radius) == "UDim" and radius or UDim.new(0, radius or 0),
-			Parent = frame
-		})
-		local grad
-		if gradient then
-			gradient.Parent = frame
-			grad = library:Create("UIGradient", gradient)
+function library._fx.check(parent, size, zindex)
+	local holder = library:Create("Frame", {
+		Name = "Check",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		Size = UDim2.new(0, size, 0, size),
+		BackgroundTransparency = 1,
+		ZIndex = zindex,
+		Parent = parent
+	})
+	local scale = library:Create("UIScale", {Parent = holder})
+	--2 bản icon lệch nhau 1px cho nét đậm. Không vẽ bằng thanh xoay: phần tử xoay có thể không bị cắt trong khung cuộn.
+	local marks = {}
+	for i = 0, 1 do
+		local mark = createIcon(holder, {"lucide:check"}, size, theme.Text)
+		if mark then
+			mark.holder.Name = "CheckMark" --khác tên "Icon" của icon người dùng
+			mark.holder.Position = UDim2.new(0.5, i, 0.5, 0)
+			marks[#marks + 1] = mark
 		end
-		return frame, grad
 	end
-
-	--Vầng sáng: 2 lớp bo góc đồng tâm, lớp ngoài mờ hơn -> gần giống blur mà không cần ảnh.
-	--paint(color, amount, dis): amount 0..1 là độ đậm của lớp trong cùng (0.15 ~ vầng nhẹ)
-	function kit.glow(parent, position, sizeFn, radius, spread)
-		local g = {layers = {}}
-		if library.lite then
-			g.paint = function() end
-			return g
-		end
-		local n = #GLOW_W
-		for i = n, 1, -1 do --dựng lớp ngoài trước để nó nằm dưới
-			local grow = spread * i / n
-			g.layers[i] = kit.layer(parent, {
-				Name = "Glow" .. i,
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = position,
-				Size = sizeFn(grow),
-				BackgroundColor3 = theme.Accent,
-				BackgroundTransparency = 1,
-			}, radius + grow)
-		end
-		function g.paint(color, amount, dis)
-			for i = 1, n do
-				local f = g.layers[i]
-				f.BackgroundColor3 = color
-				f.BackgroundTransparency = fade(c01(1 - amount * GLOW_W[i]), dis or 0)
-			end
-		end
-		return g
-	end
-
-	--Đốm sáng chạy theo con trỏ: một Frame phủ mặt control và một viền mảnh, cả hai là UIGradient ngang
-	--có đỉnh sáng ở giữa; Offset bám theo vị trí chuột qua lò xo nên di chuột là vệt sáng trượt theo rất mượt.
-	--Chỉ chạy khi chuột đang ở trên host; thiết bị thuần cảm ứng không dựng lớp này.
-	--paint(amount, dis, fillK, edgeK, color): amount 0..1 (thường là mức hover); fillK / edgeK là độ đậm tối đa
-	function kit.spot(face, host, radius)
-		local s = {hover = false}
-		if library.lite or noKeyboard() then --máy yếu / thuần cảm ứng: không có con trỏ để bám theo
-			s.setHover = function() end
-			s.paint = function() end
-			return s
-		end
-		local fill, fillGrad = kit.layer(face, {
-			Name = "Spot",
-			Size = UDim2.new(1, 0, 1, 0),
-			BackgroundColor3 = Color3.new(1, 1, 1),
-			BackgroundTransparency = 1,
-		}, radius, {
-			Transparency = NumberSequence.new({NK(0, 1), NK(0.26, 0.98), NK(0.5, 0.87), NK(0.74, 0.98), NK(1, 1)})
-		})
-		local edge = kit.layer(face, {
-			Name = "SpotEdge",
-			Size = UDim2.new(1, 0, 1, 0),
-			BackgroundTransparency = 1,
-		}, radius)
-		local edgeStroke = stroke(edge, Color3.new(1, 1, 1), 1, 1)
-		local edgeGrad = library:Create("UIGradient", {
-			Transparency = NumberSequence.new({NK(0, 1), NK(0.3, 0.94), NK(0.5, 0.4), NK(0.7, 0.94), NK(1, 1)}),
-			Parent = edgeStroke
-		})
-
-		local m = motor(0.5, function(v)
-			local off = Vector2.new(v - 0.5, 0)
-			fillGrad.Offset = off
-			edgeGrad.Offset = off
-		end, 13, 1)
-
-		local function fraction(x)
-			local w = host.AbsoluteSize.X
-			if w <= 0 then return nil end
-			return c01((x - host.AbsolutePosition.X) / w)
-		end
-
-		function s.setHover(h)
-			h = h and true or false
-			if h and not s.hover then
-				--vừa chạm vào: đặt thẳng đốm sáng vào chỗ con trỏ, không trượt từ chỗ cũ sang
-				local ok, loc = pcall(inputService.GetMouseLocation, inputService)
-				local x = ok and fraction(loc.X)
-				if x then m:Snap(x) end
-			end
-			s.hover = h
-		end
-
-		host.InputChanged:Connect(function(input)
-			if input.UserInputType ~= moveInput or not s.hover then return end
-			local x = fraction(input.Position.X)
-			if x then m:Goal(x) end
-		end)
-
-		function s.paint(amount, dis, fillK, edgeK, color)
-			dis = dis or 0
-			if color then
-				fill.BackgroundColor3 = color
-				edgeStroke.Color = color
-			end
-			fill.BackgroundTransparency = fade(c01(1 - amount * (fillK or 1)), dis)
-			edgeStroke.Transparency = fade(c01(1 - amount * (edgeK or 0.6)), dis)
-		end
-		return s
-	end
-
-	--Vòng viền nở ra rồi tan (viên thuốc, luôn tròn). play(color, alpha): alpha 0..1 là độ đậm lúc bắt đầu
-	function kit.ring(parent, position, w, h)
-		if library.lite then return function() end end
-		local ring = kit.layer(parent, {
-			Name = "Pulse",
+	local core --dự phòng khi gói icon không tải được: một chấm đặc
+	if #marks == 0 then
+		core = library._fx.frame(holder, {
+			Name = "Core",
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = position,
-			Size = UDim2.new(0, w, 0, h),
-			BackgroundTransparency = 1,
-		}, UDim.new(0.5, 0))
-		local line = stroke(ring, theme.Accent, 1.5, 1)
-		return function(color, alpha)
-			line.Color = color
-			line.Transparency = c01(1 - alpha)
-			ring.Size = UDim2.new(0, w, 0, h)
-			tween(ring, 0.6, {Size = UDim2.new(0, w + 14, 0, h + 14)})
-			tween(line, 0.6, {Transparency = 1})
-		end
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			Size = UDim2.new(0, 8, 0, 8),
+		}, 4)
 	end
+	return {
+		--draw 0..1: dấu tích phóng to dần và rõ dần
+		paint = function(color, draw, transparency)
+			holder.Visible = draw > 0.01
+			scale.Scale = 0.45 + 0.55 * draw
+			local t = c01(1 - draw * (1 - transparency))
+			for _, mark in ipairs(marks) do
+				paintIcon(mark, color)
+				setIconTransparency(mark, t)
+			end
+			if core then
+				core.BackgroundColor3 = color
+				core.BackgroundTransparency = t
+			end
+		end,
+	}
+end
 
-	return kit
-end)()
-
---Toggle: công tắc viên thuốc nhiều lớp.
---  Tắt: rãnh lõm (đổ bóng trong từ trên xuống), núm xám có viền sáng và bóng đổ.
---  Bật: rãnh đổ gradient màu nhấn + lớp kính (sáng trên, tối dưới), núm đảo màu có dấu tích, vầng sáng mềm quanh công tắc,
---       vòng xung nở ra khi đổi trạng thái, vạch nhấn phát sáng bên trái và lớp màu nhạt lan ra từ vạch đó.
---  Hover: vòng sáng quanh núm + đốm sáng và viền sáng chạy theo con trỏ trên cả hàng.
---Cảm ứng: công tắc và vạch nhấn to hơn; cả hàng đều bấm được. Chế độ lite bỏ các lớp hiệu ứng phụ.
+--Toggle (kiểu "Morph"): cả hàng là một thẻ bo tròn, bên phải là ô trạng thái đổi hình.
+--  Tắt: vòng tròn rỗng có chấm nhỏ ở giữa.
+--  Đang chuyển: ô xoay nghiêng, co nhẹ và vuông dần.
+--  Bật: ô bo góc đặc màu nhấn, dấu tích phóng ra, viền sáng quanh ô; thẻ ửng màu nhấn đậm dần sang phải.
+--Cả hàng đều bấm được. Giao diện giống nhau ở chế độ lite.
 local function createToggle(option, parent)
 	local onP, hoverV, pressV, disV = option.state and 1 or 0, 0, 0, 0
 	local disabled = option.disabled == true or option.Disabled == true
 	option.disabled = disabled
 	option.visible = option.visible ~= false and option.Visible ~= false
 	local fx = library._fx
-	local WHITE, BLACK = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
-	local NK, CK = NumberSequenceKeypoint.new, ColorSequenceKeypoint.new
+	local WHITE = Color3.new(1, 1, 1)
 
-	local TRACK_W, TRACK_H = library._pick(46, 40, 42), library._pick(26, 22, 24)
-	local PAD = 3
-	local KNOB = TRACK_H - PAD * 2
-	local STRETCH = library._pick(6, 5, 5) --núm dãn ra khi đang nhấn
-	local PILL_H = library._pick(20, 16, 18)
-	local RIGHT = 10 --lề phải của công tắc
-	local HALO = library._pick(14, 12, 12) --vòng sáng quanh núm lớn hơn núm bấy nhiêu px
-	local PILL = UDim.new(0.5, 0)
-	local trackCenter = UDim2.new(1, -(RIGHT + TRACK_W / 2), 0.5, 0)
+	local TILE = library._pick(28, 24, 26) --cạnh ô trạng thái
+	local TILE_R = library._pick(9, 7, 8) --bo góc ô khi bật
+	local HALO = 3 --viền sáng quanh ô khi bật
+	local RIGHT = 6 --lề phải của ô
+	local CARD_R = 12
 
 	local main = library:Create("TextButton", {
 		Name = "Toggle",
 		LayoutOrder = option.position,
 		Size = UDim2.new(1, 0, 0, ROW_H),
-		BackgroundColor3 = theme.Fill,
-		BackgroundTransparency = 1,
+		BackgroundColor3 = WHITE,
+		BackgroundTransparency = 0.957,
 		Visible = option.visible,
 		Parent = parent.content
 	})
-	corner(main, 8)
+	corner(main, CARD_R)
 	option.Instance = main
+	local line = stroke(main, WHITE, 1, 0.937)
 
-	--lớp màu nhạt lan từ vạch nhấn sang phải khi bật
-	local wash = fx.layer(main, {
+	--lớp màu nhấn của thẻ khi bật: nhạt bên trái, đậm dần về phía ô trạng thái
+	local wash = fx.frame(main, {
 		Name = "Wash",
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundColor3 = theme.Accent,
 		BackgroundTransparency = 1,
-	}, 8, {
-		Transparency = NumberSequence.new({NK(0, 0.86), NK(0.55, 1), NK(1, 1)})
-	})
+	}, CARD_R)
+	library:Create("UIGradient", {Transparency = NumberSequence.new(0.96, 0.83), Parent = wash})
 
-	--vạch nhấn bên trái, dài ra khi bật, có vầng sáng nhỏ phía sau
-	local pillGlow = fx.layer(main, {
-		Name = "PillGlow",
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, -1, 0.5, 0),
-		Size = UDim2.new(0, 9, 0, 0),
-		BackgroundColor3 = theme.Accent,
-		BackgroundTransparency = 1,
-	}, 4)
-	local pill = library:Create("Frame", {
-		Name = "Pill",
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 2, 0.5, 0),
-		Size = UDim2.new(0, 3, 0, 0),
-		BackgroundColor3 = theme.Accent,
-		BackgroundTransparency = 1,
-		Parent = main
-	})
-	corner(pill, 2)
-
-	--đốm sáng chạy theo con trỏ (nằm dưới chữ và công tắc)
-	local spot = fx.spot(main, main, 8)
-
-	local icon, shift = rowIcon(option, main, 10, 0.5, 0)
+	local icon, shift = rowIcon(option, main, 12, 0.5, 0)
+	if icon then icon.holder.ZIndex = 2 end
 	local label = library:Create("TextLabel", {
 		Name = "Label",
-		Position = UDim2.new(0, 10 + shift, 0, 0),
-		Size = UDim2.new(1, -(TRACK_W + 28 + shift), 1, 0),
+		Position = UDim2.new(0, 12 + shift, 0, 0),
+		Size = UDim2.new(1, -(12 + shift + TILE + RIGHT + 8), 1, 0),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 13,
+		Font = Enum.Font.GothamSemibold,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 2,
 		Parent = main
 	})
 
-	--vầng sáng mềm quanh công tắc khi bật
-	local glow = fx.glow(main, trackCenter, function(g)
-		return UDim2.new(0, TRACK_W + g * 2, 0, TRACK_H + g * 2)
-	end, TRACK_H / 2, 6)
-
-	local track = library:Create("Frame", {
-		Name = "Track",
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -RIGHT, 0.5, 0),
-		Size = UDim2.new(0, TRACK_W, 0, TRACK_H),
-		BackgroundColor3 = theme.Fill,
-		BackgroundTransparency = 0.86,
-		Parent = main
-	})
-	corner(track, TRACK_H / 2)
-	local trackStroke = stroke(track, theme.Fill, 1, 0.85)
-
-	--bóng trong của rãnh khi tắt: đậm ở mép trên, nhạt dần xuống dưới -> cảm giác lõm
-	local inset = fx.layer(track, {
-		Name = "Inset",
-		Size = UDim2.new(1, 0, 1, 0),
-		BackgroundColor3 = BLACK,
-		BackgroundTransparency = 1,
-	}, TRACK_H / 2, {
-		Rotation = 90,
-		Transparency = NumberSequence.new({NK(0, 0.6), NK(0.5, 0.88), NK(1, 1)})
-	})
-
-	local fill = library:Create("Frame", {
-		Name = "Fill",
-		Size = UDim2.new(1, 0, 1, 0),
-		BackgroundColor3 = WHITE,
-		BackgroundTransparency = 1,
-		Parent = track
-	})
-	corner(fill, TRACK_H / 2)
-	accentGradient(fill, 0)
-
-	--lớp kính khi bật: mép trên sáng, mép dưới tối
-	local depth = fx.layer(track, {
-		Name = "Depth",
-		Size = UDim2.new(1, 0, 1, 0),
-		BackgroundColor3 = WHITE,
-		BackgroundTransparency = 1,
-	}, TRACK_H / 2, {
-		Rotation = 90,
-		Color = ColorSequence.new({CK(0, WHITE), CK(0.45, WHITE), CK(0.6, BLACK), CK(1, BLACK)}),
-		Transparency = NumberSequence.new({NK(0, 0.7), NK(0.42, 0.95), NK(0.52, 1), NK(0.7, 0.95), NK(1, 0.78)})
-	})
-
-	--vòng sáng quanh núm khi hover / nhấn (như state layer của Material)
-	local halo = fx.layer(track, {
-		Name = "Halo",
+	--ô trạng thái: viền sáng -> ô đặc -> vòng rỗng -> chấm -> dấu tích (từ dưới lên trên)
+	local slot = library:Create("Frame", {
+		Name = "Slot",
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Size = UDim2.new(0, KNOB + HALO, 0, KNOB + HALO),
-		BackgroundColor3 = WHITE,
+		Position = UDim2.new(1, -(RIGHT + TILE / 2), 0.5, 0),
+		Size = UDim2.new(0, TILE, 0, TILE),
 		BackgroundTransparency = 1,
-	}, PILL)
-
-	--bóng đổ dưới núm
-	local shadow = fx.layer(track, {
-		Name = "KnobShadow",
-		AnchorPoint = Vector2.new(0, 0.5),
-		BackgroundColor3 = BLACK,
-		BackgroundTransparency = 1,
-	}, PILL)
-
-	local knob = library:Create("Frame", {
-		Name = "Knob",
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, PAD, 0.5, 0),
-		Size = UDim2.new(0, KNOB, 0, KNOB),
-		BackgroundColor3 = theme.SubText,
-		Parent = track
+		ZIndex = 2,
+		Parent = main
 	})
-	library:Create("UICorner", {CornerRadius = PILL, Parent = knob}) --luôn tròn kể cả khi núm dãn ra
-	--mặt núm hơi tối dần xuống dưới + viền sáng ở nửa trên: núm có khối, không phẳng
-	library:Create("UIGradient", {
-		Rotation = 90,
-		Color = ColorSequence.new(WHITE, Color3.fromRGB(190, 190, 190)),
-		Parent = knob
-	})
-	local knobRim = stroke(knob, WHITE, 1, 0.55)
-	library:Create("UIGradient", {
-		Rotation = 90,
-		Transparency = NumberSequence.new(0, 1),
-		Parent = knobRim
-	})
-	--dấu tích trong núm: chỉ hiện khi bật. Không có icon thì núm trơn.
-	local check = createIcon(knob, {"lucide:check"}, KNOB - 4, theme.Accent)
-
-	--vòng xung khi đổi trạng thái (nằm trên cùng quanh công tắc)
-	local pulse = fx.ring(main, trackCenter, TRACK_W, TRACK_H)
+	local slotScale = library:Create("UIScale", {Parent = slot})
+	local function centered(name, size, zindex, radius)
+		return fx.frame(slot, {
+			Name = name,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			Size = size,
+			BackgroundColor3 = WHITE,
+			BackgroundTransparency = 1,
+			ZIndex = zindex,
+		}, radius)
+	end
+	local halo, haloCorner = centered("Halo", UDim2.new(1, HALO * 2, 1, HALO * 2), 1, TILE_R + HALO)
+	local tile, tileCorner = centered("Tile", UDim2.new(1, 0, 1, 0), 2, TILE / 2)
+	local ring, ringCorner = centered("Ring", UDim2.new(1, -3, 1, -3), 3, TILE / 2) --viền 1.5px vẽ ra ngoài -> vừa khít ô
+	local ringLine = stroke(ring, WHITE, 1.5, 0.75)
+	local dot = centered("Dot", UDim2.new(0, 6, 0, 6), 4, 3)
+	local check = fx.check(slot, TILE - 8, 5)
 
 	local function paint()
 		local q = c01(onP)
 		local h, p, dis = hoverV, pressV, disV
-		local active = c01(math.max(q, h))
 		local accent = theme.Accent
+		local turn = math.sin(math.pi * q) --0 ở hai đầu, 1 lúc đang chuyển
+		if turn < 0.01 then turn = 0 end --đứng yên thì góc xoay phải đúng bằng 0
 
-		--núm: dãn ra khi nhấn, trượt theo lò xo (onP được phép vọt nhẹ qua 0..1 cho cảm giác nảy)
-		local w = KNOB + STRETCH * p
-		local kx = mix(PAD, TRACK_W - PAD - w, onP)
-		knob.Size = UDim2.new(0, w, 0, KNOB)
-		knob.Position = UDim2.new(0, kx, 0.5, 0)
-		knob.BackgroundColor3 = theme.SubText:Lerp(theme.Dim, c01(h)):Lerp(theme.OnAccent, q)
-		knob.BackgroundTransparency = fade(0, dis)
-		knobRim.Transparency = fade(0.55, dis)
-		paintIcon(check, theme.Accent)
-		setIconTransparency(check, fade(1 - c01((q - 0.35) / 0.65), dis))
-
-		halo.Position = UDim2.new(0, kx + w / 2, 0.5, 0)
-		halo.Size = UDim2.new(0, w + HALO, 0, KNOB + HALO)
-		halo.BackgroundColor3 = WHITE:Lerp(accent, q)
-		halo.BackgroundTransparency = fade(c01(1 - (0.1 * h + 0.09 * p)), dis)
-
-		shadow.Position = UDim2.new(0, kx - 0.5, 0.5, 1.5)
-		shadow.Size = UDim2.new(0, w + 1, 0, KNOB + 1)
-		shadow.BackgroundTransparency = fade(0.5, dis)
-
-		--rãnh
-		track.BackgroundTransparency = fade(c01(0.86 - 0.06 * h), dis)
-		inset.BackgroundTransparency = fade(c01(1 - 0.9 * (1 - q)), dis)
-		fill.BackgroundTransparency = fade(c01(1 - q + 0.06 * h * q), dis)
-		depth.BackgroundTransparency = fade(c01(1 - q * (0.9 + 0.1 * h)), dis)
-		trackStroke.Color = theme.Fill:Lerp(accent, q)
-		trackStroke.Transparency = fade(c01(mix(mix(0.85, 0.7, h), 0, q)), dis)
-		glow.paint(accent, q * (0.16 + 0.06 * h + 0.08 * p), dis)
-
-		--vạch nhấn + lớp màu nhạt bên trái
-		pill.BackgroundColor3 = accent
-		pill.BackgroundTransparency = fade(c01(1 - q), dis)
-		pill.Size = UDim2.new(0, 3, 0, math.floor(PILL_H * q + 0.5))
-		pillGlow.BackgroundColor3 = accent
-		pillGlow.BackgroundTransparency = fade(c01(1 - 0.22 * q), dis)
-		pillGlow.Size = UDim2.new(0, 9, 0, math.floor((PILL_H + 8) * q + 0.5))
+		--thẻ
+		main.BackgroundTransparency = c01(mix(fade(mix(0.957, 0.93, h), dis), 1, q))
 		wash.BackgroundColor3 = accent
-		wash.BackgroundTransparency = fade(c01(1 - q), dis)
+		wash.BackgroundTransparency = fade(1 - q, dis)
+		line.Color = WHITE:Lerp(accent, q)
+		line.Transparency = fade(c01(mix(mix(0.937, 0.89, h), mix(0.66, 0.54, h), q)), dis)
 
-		--hàng
-		main.BackgroundTransparency = c01(mix(mix(1, 0.975, h), 0.95, p))
-		spot.paint(h, dis, 1, 0.6)
-		label.TextColor3 = theme.Dim:Lerp(theme.Text, active)
-		label.TextTransparency = 0.55 * dis
-		paintIcon(icon, theme.SubText:Lerp(theme.Text, active))
-		setIconTransparency(icon, 0.55 * dis)
+		--ô trạng thái: tròn -> bo vuông, nghiêng giữa chừng; onP được vọt nhẹ qua 0..1 nên ô nảy khi đổi xong
+		local radius = math.floor(mix(TILE / 2, TILE_R, q) + 0.5)
+		tileCorner.CornerRadius = UDim.new(0, radius)
+		ringCorner.CornerRadius = UDim.new(0, radius)
+		haloCorner.CornerRadius = UDim.new(0, radius + HALO)
+		local angle = -24 * turn
+		halo.Rotation, tile.Rotation, ring.Rotation = angle, angle, angle
+		slotScale.Scale = 1 - 0.08 * turn - 0.1 * p + 0.6 * (onP - q)
+
+		tile.BackgroundColor3 = accent
+		tile.BackgroundTransparency = fade(1 - q, dis)
+		halo.BackgroundColor3 = accent
+		halo.BackgroundTransparency = fade(1 - 0.2 * q, dis)
+		ringLine.Transparency = fade(c01(mix(mix(0.75, 0.6, h), 1, c01(q * 1.6))), dis)
+		local d = math.floor(6 * (1 - q) + 0.5)
+		dot.Size = UDim2.new(0, d, 0, d)
+		dot.BackgroundTransparency = fade(c01(mix(0.7, 1, q)), dis)
+		check.paint(fx.ink(accent), c01((q - 0.2) / 0.8), fade(0, dis))
+
+		--chữ + icon
+		local offText = theme.SubText:Lerp(theme.Dim, 0.6)
+		label.TextColor3 = offText:Lerp(theme.Text, c01(math.max(q, 0.7 * h)))
+		label.TextTransparency = 0.6 * dis
+		paintIcon(icon, label.TextColor3)
+		setIconTransparency(icon, 0.6 * dis)
 	end
-	local onM = motor(onP, function(v) onP = v; paint() end, 20, 0.68)
+	local onM = motor(onP, function(v) onP = v; paint() end, 18, 0.62)
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
 	local pressM = motor(0, function(v) pressV = v; paint() end, 26, 0.8)
 	local disM = motor(disabled and 1 or 0, function(v) disV = v; paint() end, 20, 1)
@@ -1939,7 +1718,6 @@ local function createToggle(option, parent)
 		if disabled then h, d = false, false end
 		hoverM:Goal(h and 1 or 0)
 		pressM:Goal(d and 1 or 0)
-		spot.setHover(h)
 	end)
 	main.Activated:Connect(function()
 		if disabled then return end
@@ -1951,13 +1729,9 @@ local function createToggle(option, parent)
 	function option:SetState(state, silent)
 		if self.destroyed then return end
 		state = state and true or false
-		local changed = self.state ~= state
 		library.flags[self.flag] = state
 		self.state = state
 		onM:Goal(state and 1 or 0)
-		if changed then
-			pulse(state and theme.Accent or theme.Fill, state and 0.55 or 0.22)
-		end
 		if not silent then
 			self.callback(state)
 			fireListeners(self, state)
@@ -1975,9 +1749,10 @@ local function createToggle(option, parent)
 		if self.destroyed then return end
 		if icon then icon.holder:Destroy() end
 		self.icon = newIcon
-		icon, shift = rowIcon(self, main, 10, 0.5, 0)
-		label.Position = UDim2.new(0, 10 + shift, 0, 0)
-		label.Size = UDim2.new(1, -(TRACK_W + 28 + shift), 1, 0)
+		icon, shift = rowIcon(self, main, 12, 0.5, 0)
+		if icon then icon.holder.ZIndex = 2 end
+		label.Position = UDim2.new(0, 12 + shift, 0, 0)
+		label.Size = UDim2.new(1, -(12 + shift + TILE + RIGHT + 8), 1, 0)
 		paint()
 	end
 
@@ -1989,7 +1764,6 @@ local function createToggle(option, parent)
 		if disabled then
 			hoverM:Goal(0)
 			pressM:Goal(0)
-			spot.setHover(false)
 		end
 	end
 
@@ -2004,6 +1778,10 @@ local function createToggle(option, parent)
 		if self.destroyed then return end
 		self.destroyed = true
 		library.flags[self.flag] = nil
+		onM:Destroy()
+		hoverM:Destroy()
+		pressM:Destroy()
+		disM:Destroy()
 		hideTip()
 		main:Destroy()
 	end
@@ -2026,23 +1804,25 @@ end
 --Button: AddButton({text, icon, callback, tooltip, style, color, disabled, visible, loading})
 --  style = "default" (mặc định) | "primary" (đặc, màu nhấn) | "danger" (đỏ) | "success" (xanh lá)
 --  color = Color3 tự chọn: nút viền / nền nhạt theo màu đó (kết hợp style = "primary" thì nút đặc màu đó)
---Giao diện: mặt kính có lớp bóng sáng ở trên, viền sáng ở mép trên (kiểu primary: mép dưới tối để nút có khối),
---vầng sáng mềm quanh nút primary / nút màu, đốm sáng + viền sáng chạy theo con trỏ, vệt sáng quét khi bấm,
---mặt nút lún xuống khi nhấn rồi nảy lại, đang loading thì có vệt sáng chạy liên tục cùng vòng xoay. Chế độ lite bỏ các lớp phụ.
+--Giao diện (kiểu "Morph"): viên thuốc, icon + chữ căn trái, bên phải là nút tròn chứa icon con trỏ bấm.
+--  Bấm: màu từ nút tròn quét sang trái phủ kín cả nút, góc nút đổi từ tròn sang bo vuông, icon nhún rồi nảy.
+--  Primary: nút đặc có viền sáng, nút tròn đảo màu. Loading: vòng xoay thay icon bấm. Giao diện giống nhau ở chế độ lite.
 local function createButton(option, parent)
-	local hoverV, pressV, disV, loadV = 0, 0, 0, 0
+	local hoverV, sweepV, disV, loadV = 0, 0, 0, 0
 	local disabled = option.disabled == true or option.Disabled == true
 	local loading = false
 	option.disabled = disabled
 	option.visible = option.visible ~= false and option.Visible ~= false
 	local fx = library._fx
-	local R = 8 --bo góc
-	local WHITE, BLACK = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
-	local NK, CK = NumberSequenceKeypoint.new, ColorSequenceKeypoint.new
-	local LINE_SOFT = NumberSequence.new(0, 0.55) --viền sáng ở cạnh trên, mờ dần xuống dưới
-	local LINE_SOLID = NumberSequence.new({NK(0, 1), NK(0.5, 1), NK(1, 0.15)}) --kiểu primary: chỉ rõ ở mép dưới
+	local WHITE = Color3.new(1, 1, 1)
+	local OFF_TEXT = Color3.fromRGB(94, 94, 100)
+	local NK = NumberSequenceKeypoint.new
+	local INSET = 4 --khoảng hở giữa nút tròn và mép nút
+	local DISC = BUTTON_H - INSET * 2 --đường kính nút tròn
+	local R_FULL, R_PRESS = math.floor(BUTTON_H / 2), 11 --bo góc lúc thường / lúc bấm
+	local ICON_PX, ICON_GAP, LEFT = 15, 7, 14
 
-	local styleName, tint, solid, tintOn
+	local styleName, tint, solid
 	local function resolveStyle()
 		styleName = string.lower(tostring(option.style or option.Style or option.variant or option.Variant or "default"))
 		tint = typeof(option.color) == "Color3" and option.color or nil
@@ -2054,7 +1834,6 @@ local function createButton(option, parent)
 			end
 		end
 		solid = styleName == "primary" or styleName == "solid"
-		tintOn = tint and onColor(tint) or nil
 	end
 	resolveStyle()
 
@@ -2068,161 +1847,235 @@ local function createButton(option, parent)
 	})
 	option.Instance = main
 
-	--vầng sáng mềm phía sau nút (đậm với primary / nút màu, rất nhẹ với nút thường)
-	local glow = fx.glow(main, UDim2.new(0.5, 0, 0.5, 0), function(g)
-		return UDim2.new(1, g * 2, 1, g * 2)
-	end, R, 4)
-
-	local face = library:Create("Frame", {
+	--viền sáng quanh nút primary
+	local halo, haloCorner = fx.frame(main, {
+		Name = "Halo",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		Size = UDim2.new(1, 6, 1, 6),
+		BackgroundTransparency = 1,
+		ZIndex = 1,
+	}, R_FULL + 3)
+	local face, faceCorner = fx.frame(main, {
 		Name = "Face",
 		Size = UDim2.new(1, 0, 1, 0),
-		BackgroundColor3 = tint or theme.Fill,
-		BackgroundTransparency = theme.FillAlpha,
-		Parent = main
-	})
-	corner(face, R)
-	local line = stroke(face, tint or theme.Fill, 1, theme.LineAlpha)
-	local lineGrad = library:Create("UIGradient", {
-		Rotation = 90,
-		Transparency = LINE_SOFT,
-		Parent = line
-	})
-
-	--lớp màu đặc: nút primary dùng làm nền, các kiểu còn lại hiện khi nhấn
-	local fill = library:Create("Frame", {
-		Name = "Fill",
-		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundColor3 = WHITE,
-		BackgroundTransparency = 1,
-		Parent = face
-	})
-	corner(fill, R)
-	local fillGrad = library:Create("UIGradient", {Rotation = 0, Parent = fill})
+		BackgroundTransparency = 0.93,
+		ZIndex = 2,
+	}, R_FULL)
+	local line = stroke(face, WHITE, 1, 0.91)
 
-	--lớp kính: sáng ở nửa trên, tối nhẹ ở mép dưới
-	local depth = fx.layer(face, {
-		Name = "Depth",
-		Size = UDim2.new(1, 0, 1, 0),
-		BackgroundColor3 = WHITE,
-		BackgroundTransparency = 1,
-	}, R, {
-		Rotation = 90,
-		Color = ColorSequence.new({CK(0, WHITE), CK(0.45, WHITE), CK(0.62, BLACK), CK(1, BLACK)}),
-		Transparency = NumberSequence.new({NK(0, 0.72), NK(0.4, 0.94), NK(0.52, 1), NK(0.75, 0.95), NK(1, 0.8)})
-	})
+	--nút tròn bên phải; khi bấm nó dãn sang trái phủ kín mặt nút
+	local disc, discCorner = fx.frame(face, {
+		Name = "Disc",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -INSET, 0, INSET),
+		Size = UDim2.new(0, DISC, 1, -INSET * 2),
+		ZIndex = 1,
+	}, DISC / 2)
+	local discGrad = library:Create("UIGradient", {Parent = disc})
 
-	--màu theo kiểu nút; tự cập nhật khi đổi accent
-	local function applyColors()
-		face.BackgroundColor3 = tint or theme.Fill
-		if solid then
-			line.Color = (tint or theme.Accent):Lerp(BLACK, 0.5)
-			lineGrad.Transparency = LINE_SOLID
-		else
-			line.Color = tint or theme.Fill
-			lineGrad.Transparency = LINE_SOFT
+	--ô chứa icon bấm, luôn nằm ở đầu phải của nút tròn
+	local tap = library:Create("Frame", {
+		Name = "Tap",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(1, -DISC / 2, 0.5, 0),
+		Size = UDim2.new(0, DISC, 0, DISC),
+		BackgroundTransparency = 1,
+		Parent = disc
+	})
+	local tapScale = library:Create("UIScale", {Parent = tap})
+	local clickIcon = createIcon(tap, {"lucide:mouse-pointer-click"}, 17, theme.Text)
+	local dotRing, dotLine, dotCore --dự phòng khi gói icon không tải được: vòng tròn + chấm
+	if not clickIcon then
+		local function middle(size)
+			return fx.frame(tap, {
+				Name = "TapMark",
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				Size = UDim2.new(0, size, 0, size),
+				BackgroundTransparency = 1,
+			}, math.ceil(size / 2))
 		end
-		fillGrad.Color = tint and ColorSequence.new(tint, tint:Lerp(BLACK, 0.22)) or accentSeq()
+		dotRing = middle(11)
+		dotLine = stroke(dotRing, WHITE, 1.5, 0)
+		dotCore = middle(5)
+		dotCore.BackgroundTransparency = 0
 	end
-	applyColors()
-	onTheme(applyColors)
-
-	--đốm sáng chạy theo con trỏ
-	local spot = fx.spot(face, main, R)
-	local sheen, sheenGrad = createSheen(face, R)
 
 	local label = library:Create("TextLabel", {
 		Name = "Label",
-		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 13,
 		Font = Enum.Font.GothamSemibold,
+		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 2,
 		Parent = face
 	})
 
-	--icon nằm cạnh chữ, cả cụm (icon + chữ) căn giữa nút. Tính lại khi đổi chữ, đổi icon, đổi độ rộng.
-	local ICON_PX, ICON_GAP = 16, 7
-	local icon = createIcon(face, option.icon, ICON_PX, theme.Text)
-	local spin, spinTried, spinConn --vòng xoay khi loading: tạo lúc cần
-	local function layout()
-		local useSpin = loading and spin ~= nil
-		if icon then icon.holder.Visible = not useSpin end
-		if spin then spin.holder.Visible = useSpin end
-		local slot = useSpin and spin or icon
-		if not slot then
-			label.TextXAlignment = Enum.TextXAlignment.Center
-			label.Position = UDim2.new(0, 12, 0, 0)
-			label.Size = UDim2.new(1, -24, 1, 0)
-			return
+	--icon của người dùng nằm bên trái, chữ nằm sau nó
+	local icon
+	local function makeIcon()
+		icon = createIcon(face, option.icon, ICON_PX, theme.Text)
+		if icon then
+			icon.holder.AnchorPoint = Vector2.new(0, 0.5)
+			icon.holder.Position = UDim2.new(0, LEFT, 0.5, 0)
+			icon.holder.ZIndex = 2
 		end
-		local textW = textService:GetTextSize(label.Text, 13, Enum.Font.GothamSemibold, Vector2.new(9e9, 9e9)).X + 2
-		local width = main.AbsoluteSize.X > 0 and main.AbsoluteSize.X / library.uiScale or (WIDTH - 16)
-		local labelW = math.max(0, math.min(textW, width - 24 - ICON_PX - ICON_GAP))
-		local group = ICON_PX + ICON_GAP + labelW
-		label.TextXAlignment = Enum.TextXAlignment.Left
-		label.Position = UDim2.new(0.5, math.floor(-group / 2 + ICON_PX + ICON_GAP + 0.5), 0, 0)
-		label.Size = UDim2.new(0, labelW, 1, 0)
-		slot.holder.Position = UDim2.new(0.5, math.floor(-group / 2 + ICON_PX / 2 + 0.5), 0.5, 0)
+		local x = icon and (LEFT + ICON_PX + ICON_GAP) or LEFT
+		label.Position = UDim2.new(0, x, 0, 0)
+		label.Size = UDim2.new(1, -(x + DISC + INSET + 6), 1, 0)
 	end
-	layout()
-	main:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
+	makeIcon()
 
-	--khi nhấn, mặt nút lún vào 1.5px (rồi nảy lại khi thả); kiểu thường / màu nhạt thì lóe màu nhấn, kiểu primary thì tối đi một chút
+	--vòng xoay khi loading: tạo lúc cần (vòng mờ + một cung sáng quay)
+	local spinner, spinGrad, spinConn
+	local spinLines = {}
+	local function makeSpinner()
+		spinner = library:Create("Frame", {
+			Name = "Spinner",
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			Parent = tap
+		})
+		for i = 1, 2 do
+			local ring = fx.frame(spinner, {
+				Name = "Ring" .. i,
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				Size = UDim2.new(0, 12, 0, 12),
+				BackgroundTransparency = 1,
+				ZIndex = i,
+			}, 6)
+			spinLines[i] = stroke(ring, WHITE, 2, i == 1 and 0.75 or 0)
+		end
+		spinGrad = library:Create("UIGradient", {
+			Transparency = NumberSequence.new({NK(0, 0), NK(0.4, 0), NK(0.62, 1), NK(1, 1)}),
+			Parent = spinLines[2]
+		})
+	end
+
 	local function paint()
-		local onKey = tintOn or theme.OnAccent
-		local dis = disV
-		local h, p = hoverV, pressV
-		local inset = 1.5 * p
-		face.Position = UDim2.new(0, inset, 0, inset)
-		face.Size = UDim2.new(1, -2 * inset, 1, -2 * inset)
+		local h, dis = hoverV, disV
+		local p = c01(sweepV)
+		local accent = tint or theme.Accent
+		local onKey = fx.ink(accent)
 
-		local glowColor, glowAmt, gloss
+		--màu theo kiểu nút
+		local faceColor, faceT, lineColor, lineT, textColor, discColor, markColor, haloT
 		if solid then
-			face.BackgroundTransparency = 1
-			line.Transparency = fade(c01(mix(0.5, 0.35, h)), dis)
-			fill.BackgroundTransparency = fade(c01(mix(mix(0, 0.07, h), 0.22, p)), dis)
-			label.TextColor3 = onKey
-			glowColor, glowAmt, gloss = tint or theme.Accent, 0.13 + 0.12 * h - 0.09 * p, 1
+			faceColor, faceT = accent, mix(0, 0.08, h)
+			lineColor, lineT = accent, 1
+			textColor = onKey
+			discColor, markColor = onKey, accent
+			haloT = mix(0.83, 0.74, h)
 		elseif tint then
-			face.BackgroundTransparency = fade(c01(mix(0.9, 0.82, h)), dis)
-			line.Transparency = fade(c01(mix(0.62, 0.35, h)), dis)
-			fill.BackgroundTransparency = c01(1 - p)
-			label.TextColor3 = tint:Lerp(WHITE, 0.3):Lerp(onKey, c01(p))
-			glowColor, glowAmt, gloss = tint, 0.05 + 0.1 * h - 0.05 * p, 0.55
+			faceColor, faceT = tint, mix(0.89, 0.83, h)
+			lineColor, lineT = tint, mix(0.6, 0.42, h)
+			textColor = theme.Text
+			discColor, markColor = tint, onKey
+			haloT = 1
 		else
-			face.BackgroundTransparency = fade(c01(mix(theme.FillAlpha, theme.FillHover, h)), dis)
-			line.Transparency = fade(c01(mix(theme.LineAlpha, theme.LineHover, h)), dis)
-			fill.BackgroundTransparency = c01(1 - p)
-			label.TextColor3 = theme.Text:Lerp(onKey, c01(p))
-			glowColor, glowAmt, gloss = theme.Fill, 0.04 * h, 0.3
+			faceColor, faceT = WHITE, mix(0.93, 0.89, h)
+			lineColor, lineT = WHITE, mix(0.91, 0.83, h)
+			textColor = theme.Text
+			discColor, markColor = accent, onKey
+			haloT = 1
 		end
-		glow.paint(glowColor, c01(glowAmt), dis)
-		depth.BackgroundTransparency = fade(c01(1 - gloss * (0.85 + 0.15 * h) * (1 - 0.6 * p)), dis)
-		--đốm sáng: nút primary dùng màu chữ của nó (tối trên nền sáng, sáng trên nền tối) nên chỉ mờ nhẹ
-		local lightKey = onKey.R > 0.5
-		spot.paint(h, dis, solid and 0.55 or 1, solid and (lightKey and 0.5 or 0) or 0.6, solid and onKey or WHITE)
-		--vô hiệu hoá mờ cả nút; đang loading thì chữ mờ nhẹ, vòng xoay giữ rõ
-		label.TextTransparency = c01(math.max(0.55 * dis, 0.4 * loadV))
+		if loading and not solid then
+			textColor = textColor:Lerp(theme.SubText, c01(loadV))
+		end
+
+		--hình dạng: góc nút và nút tròn đổi theo mức quét p
+		local radius = math.floor(mix(R_FULL, R_PRESS, p) + 0.5)
+		faceCorner.CornerRadius = UDim.new(0, radius)
+		haloCorner.CornerRadius = UDim.new(0, radius + 3)
+		discCorner.CornerRadius = UDim.new(0, math.floor(mix(DISC / 2, 8, p) + 0.5))
+		disc.Size = UDim2.new(p, DISC * (1 - p) - INSET * 2 * p, 1, -INSET * 2)
+		--giữa chừng thì đuôi bên trái của vệt màu mờ đi, hai đầu thì đặc
+		discGrad.Transparency = NumberSequence.new({NK(0, 0.88 * math.sin(math.pi * p)), NK(0.62, 0), NK(1, 0)})
+
+		--vô hiệu hoá: mọi kiểu đều về cùng một màu xám phẳng
+		face.BackgroundColor3 = faceColor:Lerp(WHITE, dis)
+		face.BackgroundTransparency = mix(faceT, 0.97, dis)
+		line.Color = lineColor:Lerp(WHITE, dis)
+		line.Transparency = mix(lineT, 0.95, dis)
+		halo.BackgroundColor3 = accent
+		halo.BackgroundTransparency = mix(haloT, 1, dis)
+		disc.BackgroundColor3 = discColor:Lerp(WHITE, dis)
+		disc.BackgroundTransparency = mix(0, 0.93, dis)
+
+		--chữ đổi màu khi vệt màu quét tới
+		markColor = markColor:Lerp(OFF_TEXT, dis)
+		label.TextColor3 = textColor:Lerp(OFF_TEXT, dis):Lerp(markColor, c01((p - 0.6) / 0.35))
+		label.TextTransparency = solid and 0.4 * c01(loadV) or 0
 		paintIcon(icon, label.TextColor3)
-		setIconTransparency(icon, 0.55 * dis)
-		paintIcon(spin, label.TextColor3)
-		setIconTransparency(spin, 0.55 * dis)
+		setIconTransparency(icon, label.TextTransparency)
+
+		--icon bấm / vòng xoay
+		paintIcon(clickIcon, markColor)
+		if clickIcon then clickIcon.holder.Visible = not loading end
+		if dotRing then
+			dotLine.Color = markColor
+			dotCore.BackgroundColor3 = markColor
+			dotRing.Visible = not loading
+			dotCore.Visible = not loading
+		end
+		if spinner then
+			spinner.Visible = loading
+			spinLines[1].Color = markColor
+			spinLines[2].Color = markColor
+		end
 	end
+	local tapM = motor(1, function(v) tapScale.Scale = v end, 24, 0.45)
 	local hoverM = motor(0, function(v) hoverV = v; paint() end, 22, 1)
-	local pressM = motor(0, function(v) pressV = v; paint() end, 28, 0.78)
+	local sweepM = motor(0, function(v) sweepV = v; paint() end, 26, 1)
 	local disM = motor(disabled and 1 or 0, function(v) disV = v; paint() end, 20, 1)
 	local loadM = motor(0, function(v) loadV = v; paint() end, 18, 1)
+
+	--vệt màu phủ khi đang giữ nút (held) hoặc ngay sau khi bấm (flashing, để chạm nhanh vẫn thấy quét đủ)
+	local held, flashing, flashToken, touchStart = false, false, 0, nil
+	local function updateSweep()
+		sweepM:Goal((held or flashing) and 1 or 0)
+	end
+	local function flash()
+		flashToken = flashToken + 1
+		local token = flashToken
+		flashing = true
+		tapM:Snap(0.7)
+		tapM:Goal(1)
+		updateSweep()
+		task.delay(0.18, function()
+			if token == flashToken and not option.destroyed then
+				flashing = false
+				updateSweep()
+			end
+		end)
+	end
 
 	interact(main, function(h, d)
 		if disabled or loading then h, d = false, false end
 		hoverM:Goal(h and 1 or 0)
-		pressM:Goal(d and 1 or 0)
-		spot.setHover(h)
+		held = d
+		updateSweep()
+	end)
+	--cảm ứng: ngón tay kéo đi (đang cuộn window) thì thu vệt màu lại
+	main.InputBegan:Connect(function(input)
+		if input.UserInputType == touchInput then
+			touchStart = input.Position
+		end
+	end)
+	main.InputChanged:Connect(function(input)
+		if held and touchStart and input.UserInputType == touchInput and (input.Position - touchStart).Magnitude > 14 then
+			held = false
+			updateSweep()
+		end
 	end)
 
 	local function activate()
-		sheen()
+		flash()
 		library.flags[option.flag] = true
 		option.callback()
 		fireListeners(option)
@@ -2244,7 +2097,6 @@ local function createButton(option, parent)
 		if self.destroyed then return end
 		self.text = tostring(text)
 		label.Text = self.text
-		layout()
 	end
 
 	--SetIcon(nil) để bỏ icon
@@ -2252,8 +2104,7 @@ local function createButton(option, parent)
 		if self.destroyed then return end
 		if icon then icon.holder:Destroy() end
 		self.icon = newIcon
-		icon = createIcon(face, newIcon, ICON_PX, theme.Text)
-		layout()
+		makeIcon()
 		paint()
 	end
 
@@ -2263,7 +2114,6 @@ local function createButton(option, parent)
 		self.style = style
 		self.color = color
 		resolveStyle()
-		applyColors()
 		paint()
 	end
 
@@ -2274,19 +2124,18 @@ local function createButton(option, parent)
 		disM:Goal(disabled and 1 or 0)
 		if disabled then
 			hoverM:Goal(0)
-			pressM:Goal(0)
-			spot.setHover(false)
+			held = false
+			updateSweep()
 		end
 	end
 
-	--SetLoading(true): hiện vòng xoay thay icon + vệt sáng chạy liên tục, chặn bấm. Dùng khi callback chạy lâu / bất đồng bộ.
+	--SetLoading(true): vòng xoay thay icon bấm, chặn bấm. Dùng khi callback chạy lâu / bất đồng bộ.
 	local function stopSpin()
 		if spinConn then
 			spinConn:Disconnect()
 			spinConn = nil
 		end
-		if spin then spin.holder.Rotation = 0 end
-		if sheenGrad then sheenGrad.Offset = Vector2.new(-1, 0) end
+		if spinGrad then spinGrad.Rotation = 0 end
 	end
 	function option:SetLoading(state)
 		if self.destroyed then return end
@@ -2294,29 +2143,20 @@ local function createButton(option, parent)
 		if state == loading then return end
 		loading = state
 		self.loading = state
-		if state and not spinTried then
-			spinTried = true
-			spin = createIcon(face, {"lucide:loader-circle", "lucide:loader-2", "lucide:loader"}, ICON_PX, theme.Text)
-		end
 		if state then
+			if not spinner then makeSpinner() end
 			hoverM:Goal(0)
-			pressM:Goal(0)
-			spot.setHover(false)
+			held = false
+			updateSweep()
 			if not spinConn then
 				spinConn = runService.Heartbeat:Connect(function(dt)
-					if spin then
-						spin.holder.Rotation = (spin.holder.Rotation + (dt or 1 / 60) * 420) % 360
-					end
-					if sheenGrad and not library.lite then
-						sheenGrad.Offset = Vector2.new(-1 + 2 * ((os.clock() * 0.85) % 1), 0)
-					end
+					spinGrad.Rotation = (spinGrad.Rotation + (dt or 1 / 60) * 420) % 360
 				end)
 			end
 		else
 			stopSpin()
 		end
 		loadM:Goal(state and 1 or 0)
-		layout()
 		paint()
 	end
 
@@ -2332,6 +2172,11 @@ local function createButton(option, parent)
 		self.destroyed = true
 		library.flags[self.flag] = nil
 		stopSpin()
+		tapM:Destroy()
+		hoverM:Destroy()
+		sweepM:Destroy()
+		disM:Destroy()
+		loadM:Destroy()
 		hideTip()
 		main:Destroy()
 	end
@@ -3027,7 +2872,7 @@ end
 
 --============================== SLIDER: GIAO DIỆN ==============================
 --Thiết kế "Fader": một thẻ gồm hàng đầu (icon + tên bên trái, nút đặt lại + ô giá trị bên phải) và một đường trượt riêng bên dưới.
---Đường trượt dày, khối lấp màu nhấn chạy tới tâm tay cầm; tay cầm là nắp fader bo vuông (vạch cầm, bóng đổ, quầng sáng khi kéo).
+--Đường trượt dày, khối lấp màu nhấn chạy tới tâm tay cầm; tay cầm là núm TRÒN (chấm màu nhấn ở giữa, bóng đổ, quầng sáng khi kéo).
 --KHÔNG còn vùng chết: ô giá trị nằm ở hàng đầu, cả dải đường trượt (kể cả hai lề) đều bấm / kéo được.
 --Chạm sát tay cầm là kéo ngay (giá trị không bị giật), chạm chỗ khác thì nhảy tới chỗ chạm, vuốt NGANG thì kéo, vuốt DỌC vẫn cuộn menu.
 --Nút - / + nằm hai đầu đường trượt, vạch chia nằm dưới đường trượt, nhãn mốc nằm cuối thẻ.
@@ -3168,9 +3013,9 @@ end
 local function createSlider(option, parent)
 	local HEAD_H = library._pick(24, 22, 20) --hàng đầu: tên + ô giá trị
 	local FIELD_H = HEAD_H - 2
-	local THUMB_W = library._pick(24, 20, 22) --tay cầm (nắp fader)
-	local THUMB_H = library._pick(30, 26, 26)
-	local INSET = THUMB_W / 2 --tâm tay cầm chạy từ INSET tới (rộng - INSET) nên tay cầm không bao giờ tràn ra ngoài đường trượt
+	local THUMB_D = library._pick(30, 26, 26) --đường kính núm kéo (hình tròn)
+	local THUMB_W, THUMB_H = THUMB_D, THUMB_D
+	local INSET = THUMB_D / 2 --tâm tay cầm chạy từ INSET tới (rộng - INSET) nên tay cầm không bao giờ tràn ra ngoài đường trượt
 	local ZONE_H = THUMB_H + 4
 	local TRK = library._pick(8, 6, 7) --độ dày đường trượt
 	local PAD_T = library._pick(8, 6, 5)
@@ -3293,7 +3138,7 @@ local function createSlider(option, parent)
 		Parent = zone
 	})
 
-	--tay cầm: nắp fader bo vuông, ba vạch cầm ở giữa, bóng đổ phía dưới, quầng sáng khi kéo
+	--tay cầm: núm tròn, chấm màu nhấn ở giữa (to lên khi kéo), bóng đổ phía dưới, quầng sáng khi kéo
 	local function capInk()
 		local c = theme.Text
 		local luma = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B
@@ -3318,7 +3163,7 @@ local function createSlider(option, parent)
 			BackgroundTransparency = 1,
 			Parent = holder
 		})
-		corner(halo, 13)
+		pill(halo)
 		local shadow
 		if not library.lite then
 			shadow = library:Create("Frame", {
@@ -3330,7 +3175,7 @@ local function createSlider(option, parent)
 				BackgroundTransparency = 0.6,
 				Parent = holder
 			})
-			corner(shadow, 9)
+			pill(shadow)
 		end
 		local cap = library:Create("Frame", {
 			Name = "Cap",
@@ -3338,26 +3183,23 @@ local function createSlider(option, parent)
 			BackgroundColor3 = theme.Text,
 			Parent = holder
 		})
-		corner(cap, 9)
+		pill(cap)
 		library:Create("UIGradient", {
 			Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(204, 204, 210)),
 			Rotation = 90,
 			Parent = cap
 		})
 		local line = stroke(cap, theme.Accent, 1.5, 1)
-		local grips = {}
-		for i = -1, 1 do
-			local g = library:Create("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.new(0.5, i * 4, 0.5, 0),
-				Size = UDim2.new(0, 2, 0, math.floor(THUMB_H * (i == 0 and 0.46 or 0.3))),
-				BackgroundColor3 = theme.Accent,
-				Parent = cap
-			})
-			corner(g, 1)
-			grips[#grips + 1] = g
-		end
-		return {holder = holder, scale = scale, halo = halo, shadow = shadow, cap = cap, line = line, grips = grips}
+		local dot = library:Create("Frame", {
+			Name = "Dot",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			Size = UDim2.new(0, 8, 0, 8),
+			BackgroundColor3 = theme.Accent,
+			Parent = cap
+		})
+		pill(dot)
+		return {holder = holder, scale = scale, halo = halo, shadow = shadow, cap = cap, line = line, dot = dot}
 	end
 	local thumbA = makeThumb()
 	local thumbB = dual and makeThumb() or nil
@@ -3575,7 +3417,9 @@ local function createSlider(option, parent)
 		t.cap.BackgroundColor3 = theme.Text
 		if t.shadow then t.shadow.BackgroundTransparency = c01(0.6 + 0.3 * on) end
 		local ink = capInk()
-		for _, g in ipairs(t.grips) do g.BackgroundColor3 = ink end
+		t.dot.BackgroundColor3 = ink
+		local d = math.floor(THUMB_D * (0.3 + 0.14 * on) + 0.5)
+		t.dot.Size = UDim2.new(0, d, 0, d)
 	end
 
 	paint = function()

@@ -30,20 +30,133 @@ local IconModule = (function()
 	end)
 	local HttpService = cloneref(game:GetService("HttpService"))
 
-	local function IsExploit()
-		return (request or http_request or (syn and syn.request) or (http and http.request)) and true or false
-	end
-
-	local function Get(url)
-		if IsExploit() then
-			return game:HttpGet(url)
-		end
-		return HttpService:GetAsync(url)
-	end
-
-	local PACK_URL = "https://raw.githubusercontent.com/Footagesus/Icons/refs/heads/main/%s/dist/Icons.lua"
+	--Thử lần lượt nhiều nguồn: raw.githubusercontent (2 dạng đường dẫn) rồi jsDelivr (dự phòng khi mạng chặn GitHub raw)
+	local PACK_URLS = {
+		"https://raw.githubusercontent.com/Footagesus/Icons/refs/heads/main/%s/dist/Icons.lua",
+		"https://raw.githubusercontent.com/Footagesus/Icons/main/%s/dist/Icons.lua",
+		"https://cdn.jsdelivr.net/gh/Footagesus/Icons@main/%s/dist/Icons.lua",
+	}
 	local KNOWN_PACKS = { lucide = true, solar = true, craft = true, geist = true, sfsymbols = true, gravity = true }
-	local failedPacks = {}
+	local RETRY_AFTER = 15 --giây: gói tải lỗi sẽ được thử lại sau khoảng này (không bị khóa vĩnh viễn)
+
+	--Tên icon lucide đã đổi: tên cũ -> tên mới (chỉ dùng khi không tìm thấy đúng tên được truyền vào)
+	local ALIASES = {
+		["home"] = "house",
+		["check-circle"] = "circle-check",
+		["x-circle"] = "circle-x",
+		["alert-triangle"] = "triangle-alert",
+		["alert-circle"] = "circle-alert",
+		["loader-2"] = "loader-circle",
+	}
+
+	--Các hàm request của từng executor (chỉ lấy hàm thật sự tồn tại)
+	local function collectRequesters()
+		local list = {}
+		local function add(fn)
+			if type(fn) == "function" then
+				list[#list + 1] = fn
+			end
+		end
+		add(request)
+		add(http_request)
+		if type(syn) == "table" then add(syn.request) end
+		if type(http) == "table" then add(http.request) end
+		if type(fluxus) == "table" then add(fluxus.request) end
+		return list
+	end
+
+	local function validBody(body)
+		return type(body) == "string" and #body > 0
+	end
+
+	--Tải nội dung URL: game:HttpGet -> request/http_request/... -> HttpService.
+	--Mỗi cách bọc pcall riêng nên executor thiếu cách nào cũng không làm hỏng cách còn lại.
+	local function Get(url)
+		local errors = {}
+
+		local ok, body = pcall(function()
+			return game:HttpGet(url)
+		end)
+		if ok and validBody(body) then
+			return body
+		end
+		errors[#errors + 1] = "HttpGet: " .. (ok and "rỗng" or tostring(body))
+
+		for _, requester in ipairs(collectRequesters()) do
+			local ok2, res = pcall(requester, { Url = url, Method = "GET" })
+			if ok2 and type(res) == "table" and validBody(res.Body) and (res.StatusCode == nil or res.StatusCode == 200) then
+				return res.Body
+			end
+			errors[#errors + 1] = "request: " .. (ok2 and ("HTTP " .. tostring(type(res) == "table" and res.StatusCode or "?")) or tostring(res))
+		end
+
+		local ok3, body3 = pcall(function()
+			return HttpService:GetAsync(url)
+		end)
+		if ok3 and validBody(body3) then
+			return body3
+		end
+		errors[#errors + 1] = "HttpService: " .. (ok3 and "rỗng" or tostring(body3))
+
+		error(table.concat(errors, " | "), 0)
+	end
+
+	--Tải + biên dịch một gói icon, thử từng nguồn cho tới khi được
+	local function fetchPack(packName)
+		local lastError = "không rõ"
+		for _, template in ipairs(PACK_URLS) do
+			local ok, result = pcall(function()
+				local loader = loadstring or load
+				if not loader then
+					error("executor không hỗ trợ loadstring", 0)
+				end
+				local fn, compileError = loader(Get(string.format(template, packName)))
+				if not fn then
+					error("nội dung tải về không hợp lệ: " .. tostring(compileError), 0)
+				end
+				return fn()
+			end)
+			if ok and type(result) == "table" then
+				return result
+			end
+			lastError = ok and "gói icon không phải bảng dữ liệu" or tostring(result)
+		end
+		return nil, lastError
+	end
+
+	local packs = {}
+	local failedAt = {}
+	local warned = {}
+
+	--Lấy gói icon (tải ở lần đầu). Lỗi thì nhớ tạm RETRY_AFTER giây rồi cho thử lại.
+	local function getPack(packName)
+		if type(packName) ~= "string" then
+			return nil
+		end
+		local pack = rawget(packs, packName)
+		if pack then
+			return pack
+		end
+		if not KNOWN_PACKS[packName] then
+			return nil
+		end
+		local failedTime = failedAt[packName]
+		if failedTime and os.clock() - failedTime < RETRY_AFTER then
+			return nil
+		end
+		local loaded, reason = fetchPack(packName)
+		if loaded then
+			failedAt[packName] = nil
+			rawset(packs, packName, loaded)
+			return loaded
+		end
+		failedAt[packName] = os.clock()
+		if not warned[packName] then
+			warned[packName] = true
+			warn("[UI] Không tải được gói icon '" .. packName .. "' (UI chạy không icon): " .. tostring(reason))
+		end
+		return nil
+	end
 
 	local IconModule = {
 		IconsType = "lucide",
@@ -53,20 +166,9 @@ local IconModule = (function()
 	}
 
 	--IconModule.Icons.lucide / .solar / ...: gói được tải ở lần truy cập đầu tiên
-	IconModule.Icons = setmetatable({}, {
-		__index = function(icons, packName)
-			if not KNOWN_PACKS[packName] or failedPacks[packName] then
-				return nil
-			end
-			local ok, pack = pcall(function()
-				return loadstring(Get(string.format(PACK_URL, packName)))()
-			end)
-			if ok and type(pack) == "table" then
-				rawset(icons, packName, pack)
-				return pack
-			end
-			failedPacks[packName] = true
-			return nil
+	IconModule.Icons = setmetatable(packs, {
+		__index = function(_, packName)
+			return getPack(packName)
 		end,
 	})
 
@@ -88,12 +190,13 @@ local IconModule = (function()
 			return
 		end
 
-		if not IconModule.Icons[packName] then
-			IconModule.Icons[packName] = {
-				Icons = {},
-				Spritesheets = {},
-			}
+		local pack = packs[packName]
+		if not pack then
+			pack = {}
+			rawset(packs, packName, pack)
 		end
+		pack.Icons = pack.Icons or {}
+		pack.Spritesheets = pack.Spritesheets or {}
 
 		for iconName, iconValue in pairs(iconsData) do
 			if type(iconValue) == "number" or (type(iconValue) == "string" and iconValue:match("^rbxassetid://")) then
@@ -102,13 +205,13 @@ local IconModule = (function()
 					imageId = "rbxassetid://" .. tostring(iconValue)
 				end
 
-				IconModule.Icons[packName].Icons[iconName] = {
+				pack.Icons[iconName] = {
 					Image = imageId,
 					ImageRectSize = Vector2.new(0, 0),
 					ImageRectPosition = Vector2.new(0, 0),
 					Parts = nil,
 				}
-				IconModule.Icons[packName].Spritesheets[imageId] = imageId
+				pack.Spritesheets[imageId] = imageId
 			elseif type(iconValue) == "table" then
 				if iconValue.Image and iconValue.ImageRectSize and iconValue.ImageRectPosition then
 					local imageId = iconValue.Image
@@ -116,15 +219,15 @@ local IconModule = (function()
 						imageId = "rbxassetid://" .. tostring(imageId)
 					end
 
-					IconModule.Icons[packName].Icons[iconName] = {
+					pack.Icons[iconName] = {
 						Image = imageId,
 						ImageRectSize = iconValue.ImageRectSize,
 						ImageRectPosition = iconValue.ImageRectPosition,
 						Parts = iconValue.Parts,
 					}
 
-					if not IconModule.Icons[packName].Spritesheets[imageId] then
-						IconModule.Icons[packName].Spritesheets[imageId] = imageId
+					if not pack.Spritesheets[imageId] then
+						pack.Spritesheets[imageId] = imageId
 					end
 				else
 					warn("AddIcons: Invalid spritesheet data format for icon '" .. iconName .. "'")
@@ -146,6 +249,41 @@ local IconModule = (function()
 		return IconModule
 	end
 
+	--Tìm icon trong gói. Trả về (kết quả, isFlat):
+	--  dạng {Icons = ..., Spritesheets = ...} -> kết quả là {sheet, entry}, isFlat = false
+	--  dạng phẳng {["tên"] = "rbxassetid://..."} (định dạng hiện tại của Footagesus/Icons) -> kết quả là chuỗi asset, isFlat = true
+	local function lookup(pack, name)
+		local icons, sheets = pack.Icons, pack.Spritesheets
+		if type(icons) == "table" and type(icons[name]) == "table" then
+			local entry = icons[name]
+			local sheet = type(sheets) == "table" and sheets[tostring(entry.Image)]
+			if sheet then
+				return { sheet, entry }, false
+			end
+		end
+		local value = pack[name]
+		if type(value) == "number" then
+			value = "rbxassetid://" .. tostring(value)
+		end
+		if type(value) == "string" and string.find(value, "rbxassetid://", 1, true) then
+			return value, true
+		end
+		return nil
+	end
+
+	--Các tên thử lần lượt: nguyên bản -> chữ thường, "_"/khoảng trắng thành "-" -> tên mới của icon đã đổi tên
+	local function nameCandidates(name, packName)
+		local list = { name }
+		local normalized = (name:lower():gsub("[%s_]+", "-"))
+		if normalized ~= name then
+			list[#list + 1] = normalized
+		end
+		if packName == "lucide" and ALIASES[normalized] then
+			list[#list + 1] = ALIASES[normalized]
+		end
+		return list
+	end
+
 	function IconModule.Icon(Icon, Type, DefaultFormat)
 		DefaultFormat = DefaultFormat ~= false
 
@@ -160,27 +298,26 @@ local IconModule = (function()
 		end
 
 		local iconType, iconName = parseIconString(Icon)
+		if type(iconName) ~= "string" or iconName == "" then
+			return nil
+		end
 
 		local targetType = iconType or Type or IconModule.IconsType
-		local targetName = iconName
+		local pack = getPack(targetType)
+		if type(pack) ~= "table" then
+			return nil
+		end
 
-		local iconSet = IconModule.Icons[targetType]
-
-		if iconSet and iconSet.Icons and iconSet.Icons[targetName] then
-			local sheet = iconSet.Spritesheets and iconSet.Spritesheets[tostring(iconSet.Icons[targetName].Image)]
-			if sheet then
-				return {
-					sheet,
-					iconSet.Icons[targetName],
-				}
+		for _, name in ipairs(nameCandidates(iconName, targetType)) do
+			local result, isFlat = lookup(pack, name)
+			if result then
+				if isFlat then
+					return DefaultFormat
+							and { result, { ImageRectSize = Vector2.new(0, 0), ImageRectPosition = Vector2.new(0, 0) } }
+						or result
+				end
+				return result
 			end
-		elseif iconSet and type(iconSet[targetName]) == "string" and string.find(iconSet[targetName], "rbxassetid://") then
-			return DefaultFormat
-					and {
-						iconSet[targetName],
-						{ ImageRectSize = Vector2.new(0, 0), ImageRectPosition = Vector2.new(0, 0) },
-					}
-				or iconSet[targetName]
 		end
 		return nil
 	end

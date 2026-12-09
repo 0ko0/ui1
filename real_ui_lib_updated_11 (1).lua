@@ -504,17 +504,17 @@ end
 local function applyMetrics()
 	local device = library.device
 	local compact = library.compact == true
-	WIDTH = compact and 216 or (device == "Phone" and 228 or 248)
+	WIDTH = compact and 236 or (device == "Phone" and 248 or 268)
 	START_X = (device == "Phone" or device == "Tablet") and 28 or 20
 	START_Y = 20
 	NOTIFY_W = compact and 244 or 284
 	if compact then
 		--điện thoại: nhỏ hơn bộ "cảm ứng" nhưng vẫn đủ chạm (kết hợp scale tự động 0.9 bên dưới)
-		HEADER_H, FOLDER_H, ROW_H, BUTTON_H, FIELD_H, ITEM_H, SLIDER_H, VALUE_H = 42, 34, 38, 38, 48, 34, 54, 22
+		HEADER_H, FOLDER_H, ROW_H, BUTTON_H, FIELD_H, ITEM_H, SLIDER_H, VALUE_H = 56, 40, 40, 40, 48, 34, 54, 22
 	elseif TOUCH then
-		HEADER_H, FOLDER_H, ROW_H, BUTTON_H, FIELD_H, ITEM_H, SLIDER_H, VALUE_H = 46, 40, 42, 44, 52, 38, 62, 26
+		HEADER_H, FOLDER_H, ROW_H, BUTTON_H, FIELD_H, ITEM_H, SLIDER_H, VALUE_H = 64, 46, 46, 46, 52, 38, 62, 26
 	else
-		HEADER_H, FOLDER_H, ROW_H, BUTTON_H, FIELD_H, ITEM_H, SLIDER_H, VALUE_H = 44, 34, 36, 38, 48, 30, 52, 22
+		HEADER_H, FOLDER_H, ROW_H, BUTTON_H, FIELD_H, ITEM_H, SLIDER_H, VALUE_H = 62, 44, 42, 42, 48, 30, 52, 22
 	end
 end
 
@@ -563,8 +563,10 @@ library.themes = {
 }
 
 local theme = {
-	Background = Color3.fromRGB(9, 9, 9),
-	Header = Color3.fromRGB(15, 15, 15),
+	Background = Color3.fromRGB(11, 11, 11),
+	Header = Color3.fromRGB(18, 18, 18),
+	Tray = Color3.fromRGB(6, 6, 6), --nền khay của Folder (tối hơn Window)
+	TrayHover = Color3.fromRGB(17, 17, 17),
 	Fill = Color3.new(1, 1, 1),
 	Text = Color3.fromRGB(242, 242, 242),
 	SubText = Color3.fromRGB(138, 138, 138),
@@ -976,7 +978,7 @@ local function paintChevron(chevron, color)
 end
 
 --Bóng đổ giả bằng các lớp bo góc mờ chồng nhau (không cần asset)
-local function shadow(parent)
+local function shadow(parent, radius)
 	if library.lite then return end
 	local layers = {{2, 0.88}, {6, 0.93}, {11, 0.96}, {17, 0.98}}
 	for _, layer in ipairs(layers) do
@@ -989,7 +991,7 @@ local function shadow(parent)
 			BackgroundTransparency = layer[2],
 			Parent = parent
 		})
-		corner(frame, 10 + e)
+		corner(frame, (radius or 10) + e)
 	end
 end
 
@@ -1251,24 +1253,82 @@ local function lockScroll(holder, locked)
 	end
 end
 
+--Đếm công tắc (đang bật, tổng) của một holder và mọi Folder con của nó.
+--Đặt trong bảng library vì file đã chạm giới hạn 200 biến local ở cấp file.
+function library._countToggles(holder)
+	local on, total = 0, 0
+	for _, o in ipairs(holder.options) do
+		if o.type == "toggle" and not o.destroyed then
+			total = total + 1
+			if o.state then
+				on = on + 1
+			end
+		elseif o.type == "folder" then
+			local a, b = library._countToggles(o)
+			on, total = on + a, total + b
+		end
+	end
+	return on, total
+end
+
+--Cập nhật phụ đề của Window ("4 / 11 đang bật") và chip đếm của từng Folder ("1/2").
+--Toggle gọi hàm này mỗi khi đổi trạng thái; nhiều lần gọi trong cùng một khung hình chỉ chạy một lần.
+function library._recount()
+	if library._recountPending then return end
+	library._recountPending = true
+	task.defer(function()
+		library._recountPending = false
+		for _, window in ipairs(library.windows) do
+			if window.recount then
+				pcall(window.recount)
+			end
+		end
+	end)
+end
+
+--Window và Folder (giao diện "nền đen, điểm nhấn trắng"):
+--  Window: thẻ đen bo 22, header nhỉnh hơn một nấc với huy hiệu vuông bo góc (icon, hoặc chữ cái đầu tiêu đề nếu không có icon),
+--          tiêu đề + phụ đề đếm số công tắc đang bật, nút chevron tròn. Đường kẻ chân header chỉ hiện khi mở.
+--  Folder: khay lõm tối hơn Window (có bóng nhẹ ở mép trên), icon + tên + chip đếm "đang bật/tổng" + chevron.
+--          Chip trắng khi có công tắc đang bật, xám tối khi chưa có.
 local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 	local size = subHolder and FOLDER_H or HEADER_H
-	local padY = subHolder and 8 or 18 --= UIPadding trên + dưới của khung nội dung
+	local R = subHolder and 16 or 22 --bo góc
+	local STRIP = subHolder and 0 or 10 --dải đáy của window: nội dung cuộn bị cắt trước mép dưới nên không tràn ra góc bo
+	local padY = subHolder and 8 or 14 --= UIPadding trên + dưới của khung nội dung
 	local hasContent = #parentTable.options > 0
 	local card, header, titleLabel, cover, hairline
+	local ink = library._fx.ink
 
 	if subHolder then
 		parentTable.main = library:Create("Frame", {
 			LayoutOrder = parentTable.position,
 			Size = UDim2.new(1, 0, 0, size),
-			BackgroundColor3 = theme.Fill,
-			BackgroundTransparency = 0.965,
+			BackgroundColor3 = theme.Tray,
 			ClipsDescendants = true,
 			Parent = parent
 		})
-		corner(parentTable.main, 8)
+		corner(parentTable.main, R)
 		stroke(parentTable.main, theme.Fill, 1, 0.93)
 		card = parentTable.main
+		if not library.lite then
+			--bóng nhẹ ở mép trên: Folder trông như một khay lõm. Tạo trước header để nằm dưới chữ.
+			local shade = library:Create("Frame", {
+				Name = "Shade",
+				Size = UDim2.new(1, 0, 0, 14),
+				BackgroundColor3 = Color3.new(0, 0, 0),
+				Parent = card
+			})
+			corner(shade, R)
+			library:Create("UIGradient", {
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.5),
+					NumberSequenceKeypoint.new(1, 1),
+				}),
+				Rotation = 90,
+				Parent = shade
+			})
+		end
 		header = library:Create("TextButton", {
 			Size = UDim2.new(1, 0, 0, size),
 			BackgroundTransparency = 1,
@@ -1281,7 +1341,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			BackgroundTransparency = 1,
 			Parent = parent
 		})
-		shadow(parentTable.main)
+		shadow(parentTable.main, R)
 		card = library:Create("Frame", {
 			Name = "Card",
 			Size = UDim2.new(1, 0, 1, 0),
@@ -1291,8 +1351,8 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			Active = true,
 			Parent = parentTable.main
 		})
-		corner(card, 12)
-		stroke(card, theme.Fill, 1, 0.9)
+		corner(card, R)
+		stroke(card, theme.Fill, 1, 0.89)
 		onTheme(function() card.BackgroundTransparency = theme.WindowTransparency end)
 
 		header = library:Create("TextButton", {
@@ -1300,7 +1360,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			BackgroundColor3 = theme.Header,
 			Parent = card
 		})
-		corner(header, 12)
+		corner(header, R)
 		--phần che góc bo phía dưới của header. Roblox không cắt ClipsDescendants theo UICorner,
 		--nên chỉ hiện khi window đang mở và có nội dung (lúc đó đáy header nằm giữa card).
 		cover = library:Create("Frame", {
@@ -1311,16 +1371,14 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			Parent = header
 		})
 		parentTable.cover = cover
-		--đường kẻ chân header: nét nhấn duy nhất, mờ dần sang phải. Thụt vào 14px để không chạm góc bo.
+		--đường kẻ chân header, chạy suốt chiều ngang; chỉ hiện khi window đang mở
 		hairline = library:Create("Frame", {
-			Position = UDim2.new(0, 14, 1, -1),
-			Size = UDim2.new(1, -28, 0, 1),
-			BackgroundColor3 = Color3.new(1, 1, 1),
+			Position = UDim2.new(0, 0, 1, -1),
+			Size = UDim2.new(1, 0, 0, 1),
+			BackgroundColor3 = theme.Fill,
 			BackgroundTransparency = 1,
 			Parent = header
 		})
-		local hairGradient = accentGradient(hairline, 0)
-		hairGradient.Transparency = NumberSequence.new(0.2, 1)
 
 		--hiệu ứng xuất hiện (và ẩn / hiện khi gọi library:Close)
 		local intro = library:Create("UIScale", {Scale = 0.94, Parent = parentTable.main})
@@ -1330,49 +1388,189 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		end)
 	end
 
-	--icon cạnh tiêu đề (window: CreateWindow(title, icon); folder: AddFolder(title, icon))
-	local titleX = subHolder and 12 or 16
+	local function firstLetter(text)
+		return string.upper(string.match(tostring(text), utf8.charpattern) or "")
+	end
+
+	--icon cạnh tiêu đề. Folder: AddFolder(title, icon) -> icon nhỏ bên trái tên.
+	--Window: CreateWindow(title, icon) -> huy hiệu vuông bo góc, icon (hoặc chữ cái đầu) nằm trong huy hiệu.
+	local titleX = subHolder and 12 or 59
 	local titleShift = 0
-	local titleIcon
-	if parentTable.icon then
-		local iconSize = subHolder and 14 or 16
-		titleIcon = createIcon(header, parentTable.icon, iconSize, subHolder and theme.SubText or theme.Text)
-		if titleIcon then
-			titleIcon.holder.AnchorPoint = Vector2.new(0, 0.5)
-			titleIcon.holder.Position = UDim2.new(0, titleX, 0.5, 0)
-			titleShift = iconSize + 8
+	local titleIcon, badge, badgeText
+	if subHolder then
+		if parentTable.icon then
+			titleIcon = createIcon(header, parentTable.icon, 15, theme.SubText)
+			if titleIcon then
+				titleIcon.holder.AnchorPoint = Vector2.new(0, 0.5)
+				titleIcon.holder.Position = UDim2.new(0, titleX, 0.5, 0)
+				titleShift = 15 + 9
+			end
 		end
+	else
+		local BADGE = library._pick(36, 34, 32)
+		titleX = 14 + BADGE + 11
+		badge = library:Create("Frame", {
+			Name = "Badge",
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 14, 0.5, 0),
+			Size = UDim2.new(0, BADGE, 0, BADGE),
+			BackgroundColor3 = theme.Accent,
+			Parent = header
+		})
+		corner(badge, 11)
+		titleIcon = createIcon(badge, parentTable.icon, 18, ink(theme.Accent))
+		badgeText = library:Create("TextLabel", {
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			Text = firstLetter(holderTitle),
+			TextSize = 16,
+			Font = Enum.Font.GothamBlack,
+			TextColor3 = ink(theme.Accent),
+			Visible = titleIcon == nil,
+			Parent = badge
+		})
+		onTheme(function()
+			badge.BackgroundColor3 = theme.Accent
+			badgeText.TextColor3 = ink(theme.Accent)
+			paintIcon(titleIcon, ink(theme.Accent))
+		end)
 	end
 
 	titleLabel = library:Create("TextLabel", {
 		Position = UDim2.new(0, titleX + titleShift, 0, 0),
-		Size = UDim2.new(1, -58 - titleShift, 1, 0),
+		Size = UDim2.new(1, -(titleX + titleShift + (subHolder and 34 or 52)), 1, 0),
 		BackgroundTransparency = 1,
 		Text = holderTitle,
-		TextSize = subHolder and 12 or 14,
-		Font = subHolder and Enum.Font.GothamSemibold or Enum.Font.GothamBold,
+		TextSize = subHolder and 13 or 15,
+		Font = Enum.Font.GothamBold,
 		TextColor3 = theme.Text,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		Parent = header
 	})
 
-	--nút chevron tròn, sáng lên khi rê chuột vào header; ẩn nếu window / folder chưa có gì để thu gọn
+	--Window: dòng phụ đề dưới tiêu đề. Folder: chip đếm bên phải tên.
+	local subLabel, chip, chipLabel
+	local chipOn = false
+	local CHIP_GRAY = Color3.fromRGB(125, 125, 125)
+	if subHolder then
+		chip = library:Create("Frame", {
+			Name = "Count",
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -38, 0.5, 0),
+			Size = UDim2.new(0, 34, 0, 18),
+			BackgroundColor3 = theme.Fill,
+			BackgroundTransparency = 0.91,
+			Visible = false,
+			Parent = header
+		})
+		corner(chip, 9)
+		chipLabel = library:Create("TextLabel", {
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			TextSize = 11,
+			Font = Enum.Font.GothamBold,
+			TextColor3 = CHIP_GRAY,
+			Parent = chip
+		})
+	else
+		subLabel = library:Create("TextLabel", {
+			Name = "Subtitle",
+			BackgroundTransparency = 1,
+			TextSize = 11,
+			Font = Enum.Font.GothamSemibold,
+			TextColor3 = CHIP_GRAY,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			Visible = false,
+			Parent = header
+		})
+	end
+
+	--Window: có phụ đề thì tiêu đề dịch lên và phụ đề nằm ngay dưới, không có thì tiêu đề nằm giữa header
+	local function layoutHead(showSub)
+		local w = -(titleX + 52)
+		if showSub then
+			titleLabel.Position = UDim2.new(0, titleX, 0.5, -17)
+			titleLabel.Size = UDim2.new(1, w, 0, 17)
+			subLabel.Position = UDim2.new(0, titleX, 0.5, 4)
+			subLabel.Size = UDim2.new(1, w, 0, 13)
+		else
+			titleLabel.Position = UDim2.new(0, titleX, 0, 0)
+			titleLabel.Size = UDim2.new(1, w, 1, 0)
+		end
+		subLabel.Visible = showSub
+	end
+
+	local function paintChip()
+		if not chip then return end
+		if chipOn then
+			chip.BackgroundColor3 = theme.Accent
+			chip.BackgroundTransparency = 0
+			chipLabel.TextColor3 = ink(theme.Accent)
+		else
+			chip.BackgroundColor3 = theme.Fill
+			chip.BackgroundTransparency = 0.91
+			chipLabel.TextColor3 = CHIP_GRAY
+		end
+	end
+	if chip then
+		onTheme(paintChip)
+	end
+
+	parentTable.recount = function()
+		local on, total = library._countToggles(parentTable)
+		if subHolder then
+			chipOn = on > 0
+			local reserve = 34
+			if total > 0 then
+				local text = string.format("%d/%d", on, total)
+				local w = textService:GetTextSize(text, 11, Enum.Font.GothamBold, Vector2.new(200, 50)).X + 16
+				chipLabel.Text = text
+				chip.Size = UDim2.new(0, w, 0, 18)
+				chip.Visible = true
+				reserve = 38 + w + 8
+			else
+				chip.Visible = false
+			end
+			titleLabel.Size = UDim2.new(1, -(titleX + titleShift + reserve), 1, 0)
+			paintChip()
+		else
+			if total > 0 then
+				subLabel.Text = string.format(library.activeFormat or "%d / %d đang bật", on, total)
+			end
+			layoutHead(total > 0)
+		end
+		for _, o in ipairs(parentTable.options) do
+			if o.type == "folder" and o.recount then
+				pcall(o.recount)
+			end
+		end
+	end
+
+	--nút chevron: Window = nút tròn 30px, Folder = chỉ mũi tên. Sáng lên khi rê chuột vào header;
+	--ẩn nếu window / folder chưa có gì để thu gọn
+	local chevD = subHolder and 20 or 30
 	local chevBtn = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(1, -22, 0.5, 0),
-		Size = UDim2.new(0, 28, 0, 28),
+		Position = UDim2.new(1, subHolder and -22 or -29, 0.5, 0),
+		Size = UDim2.new(0, chevD, 0, chevD),
 		BackgroundColor3 = theme.Fill,
 		BackgroundTransparency = 1,
 		Visible = hasContent,
 		Parent = header
 	})
-	corner(chevBtn, 14)
-	local chevron = createChevron(chevBtn, 12, theme.SubText)
+	corner(chevBtn, chevD / 2)
+	local chevron = createChevron(chevBtn, 10, theme.SubText)
 	parentTable.chevBtn = chevBtn
 
 	local headHoverM = motor(0, function(v)
-		chevBtn.BackgroundTransparency = c01(mix(1, 0.92, v))
+		if subHolder then
+			--Folder: khay sáng lên một chút khi rê chuột
+			parentTable.main.BackgroundColor3 = theme.Tray:Lerp(theme.TrayHover, c01(v))
+		else
+			chevBtn.BackgroundTransparency = c01(mix(0.954, 0.9, v))
+		end
 		paintChevron(chevron, theme.SubText:Lerp(theme.Text, c01(v)))
 	end, 22, 1)
 	interact(header, function(h)
@@ -1398,7 +1596,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 	else
 		parentTable.content = library:Create("ScrollingFrame", {
 			Position = UDim2.new(0, 0, 0, size),
-			Size = UDim2.new(1, 0, 1, -size),
+			Size = UDim2.new(1, 0, 1, -(size + STRIP)),
 			BackgroundTransparency = 1,
 			ScrollBarThickness = library._pick(4, 3, 3),
 			ScrollBarImageColor3 = theme.Accent,
@@ -1409,7 +1607,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			Parent = card
 		})
 		parentTable.scroller = parentTable.content
-		padding(parentTable.content, 8, 8, 6, 12)
+		padding(parentTable.content, 12, 12, 12, 2)
 		onTheme(function() parentTable.content.ScrollBarImageColor3 = theme.Accent end)
 		parentTable.content:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
 			if library.activePopup then
@@ -1419,7 +1617,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 	end
 
 	local layout = library:Create("UIListLayout", {
-		Padding = UDim.new(0, 4),
+		Padding = UDim.new(0, subHolder and 5 or 6),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		Parent = parentTable.content
 	})
@@ -1436,7 +1634,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 
 	local function targetHeight()
 		if #parentTable.options > 0 and parentTable.open then
-			local h = library._contentHeight(parentTable.content) + padY + size
+			local h = library._contentHeight(parentTable.content) + padY + size + STRIP
 			if not subHolder then
 				h = math.min(h, windowMaxH())
 			end
@@ -1463,7 +1661,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 	coverToken = 0
 	if not subHolder then
 		hairM = motor((hasContent and parentTable.open) and 1 or 0, function(v)
-			hairline.BackgroundTransparency = c01(1 - v)
+			hairline.BackgroundTransparency = c01(1 - 0.06 * v)
 		end, 20, 1)
 	end
 	local function setChrome(expanded)
@@ -1526,6 +1724,14 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 
 	function parentTable:SetTitle(newTitle)
 		titleLabel.Text = tostring(newTitle)
+		if badgeText then
+			badgeText.Text = firstLetter(newTitle)
+		end
+	end
+
+	--Window: tiêu đề nằm giữa cho tới khi có công tắc để đếm
+	if not subHolder then
+		layoutHead(false)
 	end
 
 	return parentTable
@@ -1720,11 +1926,10 @@ function library._fx.check(parent, size, zindex)
 	}
 end
 
---Toggle (kiểu "Morph"): cả hàng là một thẻ bo tròn, bên phải là ô trạng thái đổi hình.
---  Tắt: vòng tròn rỗng có chấm nhỏ ở giữa.
---  Đang chuyển: ô xoay nghiêng, co nhẹ và vuông dần.
---  Bật: ô bo góc đặc màu nhấn, dấu tích phóng ra, viền sáng quanh ô; thẻ ửng màu nhấn đậm dần sang phải.
---Cả hàng đều bấm được. Giao diện giống nhau ở chế độ lite.
+--Toggle: cả hàng là một thẻ bo tròn, bên phải là công tắc gạt.
+--  Tắt: nền xám đậm, núm xám. Bật: nền màu nhấn (mặc định trắng), núm đảo sang màu đậm.
+--  Gạt: núm trượt sang bên kia và nảy nhẹ; nhấn giữ thì núm phình ra một chút.
+--Thẻ không đổi màu khi bật (chỉ chữ sáng lên), trạng thái nằm hết ở công tắc. Cả hàng đều bấm được. Giao diện giống nhau ở chế độ lite.
 local function createToggle(option, parent)
 	local onP, hoverV, pressV, disV = option.state and 1 or 0, 0, 0, 0
 	local disabled = option.disabled == true or option.Disabled == true
@@ -1733,11 +1938,15 @@ local function createToggle(option, parent)
 	local fx = library._fx
 	local WHITE = Color3.new(1, 1, 1)
 
-	local TILE = library._pick(28, 24, 26) --cạnh ô trạng thái
-	local TILE_R = library._pick(9, 7, 8) --bo góc ô khi bật
-	local HALO = 3 --viền sáng quanh ô khi bật
-	local RIGHT = 6 --lề phải của ô
+	local SW_W = library._pick(46, 40, 40) --bề rộng công tắc
+	local SW_H = library._pick(28, 24, 24) --chiều cao công tắc
+	local PAD = 3 --khe giữa núm và mép công tắc
+	local KNOB = SW_H - PAD * 2 --đường kính núm
+	local RIGHT = 8 --lề phải của công tắc
 	local CARD_R = 12
+	local OFF_TRACK = Color3.fromRGB(52, 52, 52)
+	local OFF_TRACK_HOVER = Color3.fromRGB(66, 66, 66)
+	local OFF_KNOB = Color3.fromRGB(154, 154, 154)
 
 	local main = library:Create("TextButton", {
 		Name = "Toggle",
@@ -1752,21 +1961,12 @@ local function createToggle(option, parent)
 	option.Instance = main
 	local line = stroke(main, WHITE, 1, 0.937)
 
-	--lớp màu nhấn của thẻ khi bật: nhạt bên trái, đậm dần về phía ô trạng thái
-	local wash = fx.frame(main, {
-		Name = "Wash",
-		Size = UDim2.new(1, 0, 1, 0),
-		BackgroundColor3 = theme.Accent,
-		BackgroundTransparency = 1,
-	}, CARD_R)
-	library:Create("UIGradient", {Transparency = NumberSequence.new(0.96, 0.83), Parent = wash})
-
 	local icon, shift = rowIcon(option, main, 12, 0.5, 0)
 	if icon then icon.holder.ZIndex = 2 end
 	local label = library:Create("TextLabel", {
 		Name = "Label",
 		Position = UDim2.new(0, 12 + shift, 0, 0),
-		Size = UDim2.new(1, -(12 + shift + TILE + RIGHT + 8), 1, 0),
+		Size = UDim2.new(1, -(12 + shift + SW_W + RIGHT + 8), 1, 0),
 		BackgroundTransparency = 1,
 		Text = option.text,
 		TextSize = 13,
@@ -1777,71 +1977,45 @@ local function createToggle(option, parent)
 		Parent = main
 	})
 
-	--ô trạng thái: viền sáng -> ô đặc -> vòng rỗng -> chấm -> dấu tích (từ dưới lên trên)
-	local slot = library:Create("Frame", {
-		Name = "Slot",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(1, -(RIGHT + TILE / 2), 0.5, 0),
-		Size = UDim2.new(0, TILE, 0, TILE),
-		BackgroundTransparency = 1,
+	--công tắc: nền (track) + núm (knob)
+	local track = fx.frame(main, {
+		Name = "Switch",
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -RIGHT, 0.5, 0),
+		Size = UDim2.new(0, SW_W, 0, SW_H),
+		BackgroundColor3 = OFF_TRACK,
 		ZIndex = 2,
-		Parent = main
-	})
-	local slotScale = library:Create("UIScale", {Parent = slot})
-	local function centered(name, size, zindex, radius)
-		return fx.frame(slot, {
-			Name = name,
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.new(0.5, 0, 0.5, 0),
-			Size = size,
-			BackgroundColor3 = WHITE,
-			BackgroundTransparency = 1,
-			ZIndex = zindex,
-		}, radius)
-	end
-	local halo, haloCorner = centered("Halo", UDim2.new(1, HALO * 2, 1, HALO * 2), 1, TILE_R + HALO)
-	local tile, tileCorner = centered("Tile", UDim2.new(1, 0, 1, 0), 2, TILE / 2)
-	local ring, ringCorner = centered("Ring", UDim2.new(1, -3, 1, -3), 3, TILE / 2) --viền 1.5px vẽ ra ngoài -> vừa khít ô
-	local ringLine = stroke(ring, WHITE, 1.5, 0.75)
-	local dot = centered("Dot", UDim2.new(0, 6, 0, 6), 4, 3)
-	local check = fx.check(slot, TILE - 8, 5)
+	}, SW_H / 2)
+	local knob, knobCorner = fx.frame(track, {
+		Name = "Knob",
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, PAD, 0.5, 0),
+		Size = UDim2.new(0, KNOB, 0, KNOB),
+		BackgroundColor3 = OFF_KNOB,
+		ZIndex = 3,
+	}, KNOB / 2)
+	knobCorner.CornerRadius = UDim.new(0.5, 0) --luôn tròn kể cả lúc núm phình ra
 
 	local function paint()
 		local q = c01(onP)
 		local h, p, dis = hoverV, pressV, disV
 		local accent = theme.Accent
-		local turn = math.sin(math.pi * q) --0 ở hai đầu, 1 lúc đang chuyển
-		if turn < 0.01 then turn = 0 end --đứng yên thì góc xoay phải đúng bằng 0
 
 		--thẻ
-		main.BackgroundTransparency = c01(mix(fade(mix(0.957, 0.93, h), dis), 1, q))
-		wash.BackgroundColor3 = accent
-		wash.BackgroundTransparency = fade(1 - q, dis)
-		line.Color = WHITE:Lerp(accent, q)
-		line.Transparency = fade(c01(mix(mix(0.937, 0.89, h), mix(0.66, 0.54, h), q)), dis)
+		main.BackgroundTransparency = fade(mix(0.957, 0.93, h), dis)
+		line.Transparency = fade(mix(0.937, 0.89, h), dis)
 
-		--ô trạng thái: tròn -> bo vuông, nghiêng giữa chừng; onP được vọt nhẹ qua 0..1 nên ô nảy khi đổi xong
-		local radius = math.floor(mix(TILE / 2, TILE_R, q) + 0.5)
-		tileCorner.CornerRadius = UDim.new(0, radius)
-		ringCorner.CornerRadius = UDim.new(0, radius)
-		haloCorner.CornerRadius = UDim.new(0, radius + HALO)
-		local angle = -24 * turn
-		halo.Rotation, tile.Rotation, ring.Rotation = angle, angle, angle
-		slotScale.Scale = 1 - 0.08 * turn - 0.1 * p + 0.6 * (onP - q)
-
-		tile.BackgroundColor3 = accent
-		tile.BackgroundTransparency = fade(1 - q, dis)
-		halo.BackgroundColor3 = accent
-		halo.BackgroundTransparency = fade(1 - 0.2 * q, dis)
-		ringLine.Transparency = fade(c01(mix(mix(0.75, 0.6, h), 1, c01(q * 1.6))), dis)
-		local d = math.floor(6 * (1 - q) + 0.5)
-		dot.Size = UDim2.new(0, d, 0, d)
-		dot.BackgroundTransparency = fade(c01(mix(0.7, 1, q)), dis)
-		check.paint(fx.ink(accent), c01((q - 0.2) / 0.8), fade(0, dis))
+		--công tắc: nền xám -> màu nhấn; núm chạy từ trái sang phải, onP vọt nhẹ qua 0..1 nên núm nảy khi gạt xong
+		local kw = KNOB + math.floor(4 * p + 0.5)
+		knob.Size = UDim2.new(0, kw, 0, KNOB)
+		knob.Position = UDim2.new(0, PAD + (SW_W - PAD * 2 - kw) * onP, 0.5, 0)
+		track.BackgroundColor3 = OFF_TRACK:Lerp(OFF_TRACK_HOVER, c01(h)):Lerp(accent, q)
+		knob.BackgroundColor3 = OFF_KNOB:Lerp(fx.ink(accent), q)
+		track.BackgroundTransparency = fade(0, dis)
+		knob.BackgroundTransparency = fade(0, dis)
 
 		--chữ + icon
-		local offText = theme.SubText:Lerp(theme.Dim, 0.6)
-		label.TextColor3 = offText:Lerp(theme.Text, c01(math.max(q, 0.7 * h)))
+		label.TextColor3 = theme.SubText:Lerp(theme.Text, c01(math.max(q, 0.6 * h)))
 		label.TextTransparency = 0.6 * dis
 		paintIcon(icon, label.TextColor3)
 		setIconTransparency(icon, 0.6 * dis)
@@ -1869,6 +2043,7 @@ local function createToggle(option, parent)
 		library.flags[self.flag] = state
 		self.state = state
 		onM:Goal(state and 1 or 0)
+		library._recount()
 		if not silent then
 			self.callback(state)
 			fireListeners(self, state)
@@ -1889,7 +2064,7 @@ local function createToggle(option, parent)
 		icon, shift = rowIcon(self, main, 12, 0.5, 0)
 		if icon then icon.holder.ZIndex = 2 end
 		label.Position = UDim2.new(0, 12 + shift, 0, 0)
-		label.Size = UDim2.new(1, -(12 + shift + TILE + RIGHT + 8), 1, 0)
+		label.Size = UDim2.new(1, -(12 + shift + SW_W + RIGHT + 8), 1, 0)
 		paint()
 	end
 
@@ -1921,6 +2096,7 @@ local function createToggle(option, parent)
 		disM:Destroy()
 		hideTip()
 		main:Destroy()
+		library._recount()
 	end
 
 	if option.state then
@@ -1936,6 +2112,8 @@ local function createToggle(option, parent)
 			rawset(t, i, v)
 		end
 	end})
+
+	library._recount()
 end
 
 --Button: AddButton({text, icon, callback, tooltip, style, color, disabled, visible, loading})
@@ -3199,13 +3377,13 @@ local function createSlider(option, parent)
 		LayoutOrder = option.position,
 		Size = UDim2.new(1, 0, 0, BASE_H),
 		BackgroundColor3 = theme.Fill,
-		BackgroundTransparency = 0.94,
+		BackgroundTransparency = 0.957,
 		Visible = option.visible,
 		Parent = parent.content
 	})
 	corner(main, 12)
 	option.Instance = main
-	local ring = stroke(main, theme.Fill, 1, 0.9)
+	local ring = stroke(main, theme.Fill, 1, 0.937)
 	library._cardSheen(main)
 
 	--hàng đầu: icon + tên bên trái, (nút đặt lại +) ô giá trị bên phải
@@ -3571,9 +3749,9 @@ local function createSlider(option, parent)
 		local act = c01(math.max(hoverV, slideV))
 
 		--thẻ
-		main.BackgroundTransparency = c01(mix(mix(0.94, 0.91, hoverV), 0.88, slideV))
+		main.BackgroundTransparency = c01(mix(mix(0.957, 0.93, hoverV), 0.9, slideV))
 		ring.Color = theme.Fill:Lerp(theme.Accent, c01(slideV) * 0.55)
-		ring.Transparency = c01(mix(mix(0.9, 0.82, hoverV), 0.45, slideV))
+		ring.Transparency = c01(mix(mix(0.937, 0.89, hoverV), 0.45, slideV))
 		title.TextColor3 = theme.Dim:Lerp(theme.Text, act)
 		paintIcon(icon, theme.SubText:Lerp(theme.Text, act))
 

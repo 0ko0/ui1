@@ -4,7 +4,6 @@ local library = {
 	useIcons = true,
 }
 
---Services
 local runService = game:GetService("RunService")
 local tweenService = game:GetService("TweenService")
 local textService = game:GetService("TextService")
@@ -14,7 +13,6 @@ local ui = Enum.UserInputType.MouseButton1
 local touchInput = Enum.UserInputType.Touch
 local moveInput = Enum.UserInputType.MouseMovement
 
---Theo dõi các kết nối toàn cục để library:Destroy() dọn sạch được
 local connections = {}
 local function bind(signal, fn)
 	local c = signal:Connect(fn)
@@ -22,24 +20,20 @@ local function bind(signal, fn)
 	return c
 end
 
---Icon module (Footagesus/Icons): lucide / solar / craft / geist / sfsymbols / gravity
---Gói icon chỉ tải khi có icon được dùng lần đầu. Tải lỗi thì UI tự quay về dạng không icon.
 local IconModule = (function()
 	local cloneref = (cloneref or clonereference or function(instance)
 		return instance
 	end)
 	local HttpService = cloneref(game:GetService("HttpService"))
 
-	--Thử lần lượt nhiều nguồn: raw.githubusercontent (2 dạng đường dẫn) rồi jsDelivr (dự phòng khi mạng chặn GitHub raw)
 	local PACK_URLS = {
 		"https://raw.githubusercontent.com/Footagesus/Icons/refs/heads/main/%s/dist/Icons.lua",
 		"https://raw.githubusercontent.com/Footagesus/Icons/main/%s/dist/Icons.lua",
 		"https://cdn.jsdelivr.net/gh/Footagesus/Icons@main/%s/dist/Icons.lua",
 	}
 	local KNOWN_PACKS = { lucide = true, solar = true, craft = true, geist = true, sfsymbols = true, gravity = true }
-	local RETRY_AFTER = 15 --giây: gói tải lỗi sẽ được thử lại sau khoảng này (không bị khóa vĩnh viễn)
+	local RETRY_AFTER = 15
 
-	--Tên icon lucide đã đổi: tên cũ -> tên mới (chỉ dùng khi không tìm thấy đúng tên được truyền vào)
 	local ALIASES = {
 		["home"] = "house",
 		["check-circle"] = "circle-check",
@@ -49,7 +43,6 @@ local IconModule = (function()
 		["loader-2"] = "loader-circle",
 	}
 
-	--Các hàm request của từng executor (chỉ lấy hàm thật sự tồn tại)
 	local function collectRequesters()
 		local list = {}
 		local function add(fn)
@@ -69,8 +62,6 @@ local IconModule = (function()
 		return type(body) == "string" and #body > 0
 	end
 
-	--Tải nội dung URL: game:HttpGet -> request/http_request/... -> HttpService.
-	--Mỗi cách bọc pcall riêng nên executor thiếu cách nào cũng không làm hỏng cách còn lại.
 	local function Get(url)
 		local errors = {}
 
@@ -80,7 +71,7 @@ local IconModule = (function()
 		if ok and validBody(body) then
 			return body
 		end
-		errors[#errors + 1] = "HttpGet: " .. (ok and "rỗng" or tostring(body))
+		errors[#errors + 1] = "HttpGet: " .. (ok and "empty" or tostring(body))
 
 		for _, requester in ipairs(collectRequesters()) do
 			local ok2, res = pcall(requester, { Url = url, Method = "GET" })
@@ -96,30 +87,29 @@ local IconModule = (function()
 		if ok3 and validBody(body3) then
 			return body3
 		end
-		errors[#errors + 1] = "HttpService: " .. (ok3 and "rỗng" or tostring(body3))
+		errors[#errors + 1] = "HttpService: " .. (ok3 and "empty" or tostring(body3))
 
 		error(table.concat(errors, " | "), 0)
 	end
 
-	--Tải + biên dịch một gói icon, thử từng nguồn cho tới khi được
 	local function fetchPack(packName)
-		local lastError = "không rõ"
+		local lastError = "unknown"
 		for _, template in ipairs(PACK_URLS) do
 			local ok, result = pcall(function()
 				local loader = loadstring or load
 				if not loader then
-					error("executor không hỗ trợ loadstring", 0)
+					error("executor does not support loadstring", 0)
 				end
 				local fn, compileError = loader(Get(string.format(template, packName)))
 				if not fn then
-					error("nội dung tải về không hợp lệ: " .. tostring(compileError), 0)
+					error("downloaded content is invalid: " .. tostring(compileError), 0)
 				end
 				return fn()
 			end)
 			if ok and type(result) == "table" then
 				return result
 			end
-			lastError = ok and "gói icon không phải bảng dữ liệu" or tostring(result)
+			lastError = ok and "icon pack is not a table" or tostring(result)
 		end
 		return nil, lastError
 	end
@@ -128,7 +118,6 @@ local IconModule = (function()
 	local failedAt = {}
 	local warned = {}
 
-	--Lấy gói icon (tải ở lần đầu). Lỗi thì nhớ tạm RETRY_AFTER giây rồi cho thử lại.
 	local function getPack(packName)
 		if type(packName) ~= "string" then
 			return nil
@@ -153,7 +142,7 @@ local IconModule = (function()
 		failedAt[packName] = os.clock()
 		if not warned[packName] then
 			warned[packName] = true
-			warn("[UI] Không tải được gói icon '" .. packName .. "' (UI chạy không icon): " .. tostring(reason))
+			warn("[UI] Failed to load icon pack '" .. packName .. "' (UI will run without icons): " .. tostring(reason))
 		end
 		return nil
 	end
@@ -165,7 +154,6 @@ local IconModule = (function()
 		IconThemeTag = nil,
 	}
 
-	--IconModule.Icons.lucide / .solar / ...: gói được tải ở lần truy cập đầu tiên
 	IconModule.Icons = setmetatable(packs, {
 		__index = function(_, packName)
 			return getPack(packName)
@@ -249,9 +237,6 @@ local IconModule = (function()
 		return IconModule
 	end
 
-	--Tìm icon trong gói. Trả về (kết quả, isFlat):
-	--  dạng {Icons = ..., Spritesheets = ...} -> kết quả là {sheet, entry}, isFlat = false
-	--  dạng phẳng {["tên"] = "rbxassetid://..."} (định dạng hiện tại của Footagesus/Icons) -> kết quả là chuỗi asset, isFlat = true
 	local function lookup(pack, name)
 		local icons, sheets = pack.Icons, pack.Spritesheets
 		if type(icons) == "table" and type(icons[name]) == "table" then
@@ -271,7 +256,6 @@ local IconModule = (function()
 		return nil
 	end
 
-	--Các tên thử lần lượt: nguyên bản -> chữ thường, "_"/khoảng trắng thành "-" -> tên mới của icon đã đổi tên
 	local function nameCandidates(name, packName)
 		local list = { name }
 		local normalized = (name:lower():gsub("[%s_]+", "-"))
@@ -287,7 +271,6 @@ local IconModule = (function()
 	function IconModule.Icon(Icon, Type, DefaultFormat)
 		DefaultFormat = DefaultFormat ~= false
 
-		--số hoặc rbxassetid://...: dùng thẳng, không cần gói icon
 		if type(Icon) == "number" then
 			Icon = "rbxassetid://" .. tostring(Icon)
 		end
@@ -358,7 +341,6 @@ local IconModule = (function()
 		local isrbxassetid = typeof(IconLabel) == "string" and string.find(IconLabel, "rbxassetid://") ~= nil
 		local data = (not isrbxassetid) and IconLabel[2] or nil
 
-		--dựng một ImageLabel: có IconModule.New (kèm ThemeTag) thì dùng New, không thì Instance.new
 		local function make(props, color, parent)
 			local New = IconModule.New
 			if New then
@@ -408,7 +390,6 @@ local IconModule = (function()
 	return IconModule
 end)()
 
---Layout (applyMetrics() chỉnh lại theo thiết bị trước khi dựng UI)
 local WIDTH = 248
 local GAP = 14
 local START_X, START_Y = 20, 20
@@ -420,10 +401,8 @@ local FIELD_H = 48
 local ITEM_H = 30
 local SLIDER_H = 52
 local VALUE_H = 22
-local TOUCH = false --true: đang dùng cảm ứng -> control to hơn, ngón tay bấm dễ hơn
+local TOUCH = false
 
---library.compact: bộ kích thước GỌN cho điện thoại (tự bật khi device == "Phone"; đặt true / false trước Init để ép).
---_pick(giá trị cảm ứng, giá trị chuột, giá trị gọn): chế độ gọn lấy giá trị thứ 3, còn lại như cũ.
 function library._pick(touchValue, mouseValue, compactValue)
 	if library.compact and compactValue ~= nil then
 		return compactValue
@@ -433,10 +412,6 @@ function library._pick(touchValue, mouseValue, compactValue)
 	end
 	return mouseValue
 end
---Chiều cao nội dung của một khung xếp bằng UIListLayout, theo đơn vị gốc của UI (đơn vị của Size / CanvasSize).
---AbsolutePosition / AbsoluteSize là pixel thật, đã nhân mọi UIScale phía trên (UIScale của root + hiệu ứng xuất hiện
---của window). Gán thẳng pixel đó vào CanvasSize thì khi scale < 1 canvas bị ngắn và cuộn không tới cuối,
---nên phải chia lại cho đúng hệ số co giãn thực tế của khung.
 function library._contentHeight(frame)
 	local k = 1
 	local inst = frame
@@ -463,8 +438,6 @@ end
 local POPUP_Z = 10000
 local NOTIFY_W = 284
 
---Thiết bị & kích thước màn hình
---Kích thước thật của màn hình (pixel vật lý, chưa chia UIScale)
 local function physicalSize()
 	local s = library.base and library.base.AbsoluteSize or Vector2.new(0, 0)
 	if s.X <= 0 or s.Y <= 0 then
@@ -474,7 +447,6 @@ local function physicalSize()
 	return s
 end
 
---Kích thước màn hình theo đơn vị của UI (đã chia UIScale): mọi phép tính bố cục dùng giá trị này
 local function screenSize()
 	return physicalSize() / library.uiScale
 end
@@ -496,7 +468,6 @@ local function detectTouch()
 	return inputService.TouchEnabled and inputService:GetLastInputType() == Enum.UserInputType.Touch
 end
 
---Thiết bị không có bàn phím (điện thoại / máy tính bảng thuần cảm ứng)
 local function noKeyboard()
 	return inputService.TouchEnabled and not inputService.KeyboardEnabled
 end
@@ -509,7 +480,6 @@ local function applyMetrics()
 	START_Y = 20
 	NOTIFY_W = compact and 244 or 284
 	if compact then
-		--điện thoại: nhỏ hơn bộ "cảm ứng" nhưng vẫn đủ chạm (kết hợp scale tự động 0.9 bên dưới)
 		HEADER_H, FOLDER_H, ROW_H, BUTTON_H, FIELD_H, ITEM_H, SLIDER_H, VALUE_H = 56, 40, 40, 40, 48, 34, 54, 22
 	elseif TOUCH then
 		HEADER_H, FOLDER_H, ROW_H, BUTTON_H, FIELD_H, ITEM_H, SLIDER_H, VALUE_H = 64, 46, 46, 46, 52, 38, 62, 26
@@ -518,7 +488,6 @@ local function applyMetrics()
 	end
 end
 
---Hệ số co giãn tự động theo độ phân giải / loại thiết bị
 local function computeAutoScale()
 	local s = physicalSize()
 	local device = library.device
@@ -528,12 +497,11 @@ local function computeAutoScale()
 	elseif device == "Phone" then
 		base = 1
 	else
-		base = math.clamp(s.Y / 1080, 1, 3) --1080p = 100%, 4K khoảng 200%
+		base = math.clamp(s.Y / 1080, 1, 3)
 	end
 	if library.compact then
-		base = base * 0.9 --chế độ gọn (điện thoại): thu nhỏ toàn bộ UI thêm 10%
+		base = base * 0.9
 	end
-	--luôn đủ chỗ cho ít nhất 1 window (chiều ngang) và color picker (chiều dọc)
 	local fitW = s.X / (WIDTH + START_X * 2)
 	local fitH = s.Y / 330
 	return math.clamp(math.min(base, fitW, fitH), 0.55, 3)
@@ -551,9 +519,6 @@ local function applyScale()
 	library.root.Size = UDim2.new(1 / s, 0, 1 / s, 0)
 end
 
---Theme (đen trắng)
---Các control là lớp phủ trắng trong suốt trên nền đen (giống cách Fluent xếp lớp),
---nên hover / viền / trạng thái đều suy ra từ cùng một màu.
 library.themes = {
 	White = Color3.fromRGB(255, 255, 255),
 	Silver = Color3.fromRGB(190, 190, 190),
@@ -565,7 +530,7 @@ library.themes = {
 local theme = {
 	Background = Color3.fromRGB(11, 11, 11),
 	Header = Color3.fromRGB(18, 18, 18),
-	Tray = Color3.fromRGB(6, 6, 6), --nền khay của Folder (tối hơn Window)
+	Tray = Color3.fromRGB(6, 6, 6),
 	TrayHover = Color3.fromRGB(17, 17, 17),
 	Fill = Color3.new(1, 1, 1),
 	Text = Color3.fromRGB(242, 242, 242),
@@ -589,7 +554,6 @@ local function applyAccent(color)
 end
 applyAccent(library.themes.White)
 
---Locals
 local dragging, dragInput, dragStart, startPos, dragObject, dragWindow
 
 local blacklistedKeys = {
@@ -600,7 +564,6 @@ local whitelistedMouseinputs = {
 	Enum.UserInputType.MouseButton1, Enum.UserInputType.MouseButton2, Enum.UserInputType.MouseButton3,
 }
 
---Functions
 local function decimalsOf(step)
 	local d = 0
 	while d < 8 and math.abs(step * 10 ^ d - math.floor(step * 10 ^ d + 0.5)) > 1e-7 do
@@ -650,7 +613,6 @@ local function insideObj(obj, pos)
 end
 
 local function update(input)
-	--input.Position tính bằng pixel thật, chia UIScale để ra đơn vị của UI
 	local delta = (input.Position - dragStart) / library.uiScale
 	if dragWindow and delta.Magnitude > 4 then
 		dragWindow.moved = true
@@ -667,15 +629,12 @@ local function update(input)
 	end
 end
 
---Theme helpers
 local refreshers = {}
 local function onTheme(fn)
 	table.insert(refreshers, fn)
 	return fn
 end
 
---Motor: một giá trị số chạy theo lò xo, mỗi bước gọi apply(v). Có thể bị ngắt giữa chừng
---(hover / nhấn / thả liên tục vẫn mượt) - cảm giác như Fluent dùng Flipper.
 local springs = {}
 
 local function stepSprings(dt)
@@ -712,7 +671,6 @@ local function motor(initial, apply, frequency, damping)
 		springs[self] = nil
 		self.apply(v)
 	end
-	--Huỷ motor: gỡ khỏi lò xo + danh sách refresh (control / toast bị xoá thì không rò bộ nhớ)
 	function m:Destroy()
 		self.dead = true
 		springs[self] = nil
@@ -728,7 +686,6 @@ local function motor(initial, apply, frequency, damping)
 	return m
 end
 
---From: https://devforum.roblox.com/t/how-to-create-a-simple-rainbow-effect-using-tweenService/221849/2
 local rainbowTime = 5
 local function chroma()
 	return Color3.fromHSV(tick() % rainbowTime / rainbowTime, 1, 1)
@@ -788,7 +745,6 @@ function library:SetTransparency(value)
 	end
 end
 
---UI helpers
 local function corner(parent, radius)
 	return library:Create("UICorner", {CornerRadius = UDim.new(0, radius), Parent = parent})
 end
@@ -819,7 +775,6 @@ local function accentGradient(parent, rotation)
 	return g
 end
 
---Theo dõi hover / nhấn của một GuiObject
 local function interact(gui, handler)
 	local hover, down = false, false
 	gui.InputBegan:Connect(function(input)
@@ -843,9 +798,6 @@ local function interact(gui, handler)
 	end)
 end
 
---Icon helpers: dựng ImageLabel từ module icon ở trên.
---name: "gói:tên" (vd "lucide:home"), "tên" (gói mặc định), rbxassetid://... hoặc số.
---Có thể truyền bảng {"tên1", "tên2"}: tên nào có thì dùng. Không có icon / tải lỗi -> nil (UI tự quay về dạng không icon).
 local function resolveIcon(name)
 	if library.useIcons == false or name == nil or name == "" then
 		return nil
@@ -902,7 +854,6 @@ local function setIconTransparency(icon, value)
 	end
 end
 
---Icon cho một dòng control: đặt bên trái, trả về (icon, độ dịch chữ sang phải)
 local ICON_SHIFT = 24
 local function rowIcon(option, parent, x, yScale, yOffset)
 	local icon = createIcon(parent, option.icon, 16, theme.SubText)
@@ -914,7 +865,6 @@ local function rowIcon(option, parent, x, yScale, yOffset)
 	return icon, ICON_SHIFT
 end
 
---Icon API công khai
 library.icons = IconModule
 
 function library:SetIconPack(pack)
@@ -934,7 +884,6 @@ function library:CreateIcon(parent, name, size, color)
 	return icon and icon.holder or nil
 end
 
---Mũi tên chevron vẽ bằng 2 thanh xoay (dự phòng khi không có icon). Rotation 0 = hướng xuống.
 local function drawChevron(parent, size, color)
 	local holder = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -961,7 +910,6 @@ local function drawChevron(parent, size, color)
 	return {holder = holder, arms = arms}
 end
 
---Mũi tên: ưu tiên icon lucide, không có icon thì quay về dạng vẽ tay. Rotation 0 = hướng xuống.
 local function createChevron(parent, size, color)
 	local icon = createIcon(parent, {"lucide:chevron-down"}, size + 4, color)
 	if icon then
@@ -977,7 +925,6 @@ local function paintChevron(chevron, color)
 	end
 end
 
---Bóng đổ giả bằng các lớp bo góc mờ chồng nhau (không cần asset)
 local function shadow(parent, radius)
 	if library.lite then return end
 	local layers = {{2, 0.88}, {6, 0.93}, {11, 0.96}, {17, 0.98}}
@@ -999,7 +946,6 @@ local function maxWindowHeight()
 	return math.max(160, screenSize().Y - START_Y - 16)
 end
 
---Vị trí mặc định của window thứ index: xếp ngang cho vừa màn hình, hết chỗ thì xếp chồng lệch (cascade)
 local function windowSlot(index)
 	local sw = screenSize().X
 	local cols = math.max(1, math.floor((sw - START_X * 2 + GAP) / (WIDTH + GAP)))
@@ -1045,7 +991,6 @@ local function createPopup(w, h)
 	return wrapper, body, scale
 end
 
---Gắn hành vi mở / đóng popup cho option (list, color)
 local function setupPopup(option, anchor, wrapper, scale, prepare, onState)
 	option.mainHolder = wrapper
 	option.anchor = anchor
@@ -1082,7 +1027,6 @@ local function setupPopup(option, anchor, wrapper, scale, prepare, onState)
 	end
 end
 
---Tooltip (rê chuột lên control có option.tooltip)
 local tipState = {token = 0}
 
 local function ensureTip()
@@ -1117,7 +1061,6 @@ local function moveTip(input)
 	local py = (input.Position.Y - origin.Y) / library.uiScale
 	local w, h = f.Size.X.Offset, f.Size.Y.Offset
 	local touch = input.UserInputType == touchInput
-	--cảm ứng: hiện phía trên ngón tay để ngón không che chữ
 	local x = touch and (px - w / 2) or (px + 14)
 	local y = touch and (py - h - 30) or (py + 18)
 	f.Position = UDim2.fromOffset(
@@ -1165,7 +1108,6 @@ local function attachTooltip(gui, option)
 		if input.UserInputType == moveInput then
 			show(input, 0.45)
 		elseif input.UserInputType == touchInput then
-			--cảm ứng: nhấn giữ để xem tooltip
 			touchStart = input.Position
 			show(input, 0.5)
 		end
@@ -1174,7 +1116,6 @@ local function attachTooltip(gui, option)
 		if input.UserInputType == moveInput then
 			moveTip(input)
 		elseif input.UserInputType == touchInput and touchStart and (input.Position - touchStart).Magnitude > 14 then
-			--ngón tay đang kéo / cuộn: huỷ tooltip
 			touchStart = nil
 			hideTip()
 		end
@@ -1186,19 +1127,18 @@ local function attachTooltip(gui, option)
 			touchStart = nil
 			if tipState.frame and tipState.frame.Visible then
 				local token = tipState.token
-				task.delay(1.2, function() --giữ lại một lúc để kịp đọc
+				task.delay(1.2, function()
 					if token == tipState.token then
 						hideTip()
 					end
 				end)
 			else
-				tipState.token = tipState.token + 1 --chạm nhanh: không hiện tooltip
+				tipState.token = tipState.token + 1
 			end
 		end
 	end)
 end
 
---Nút nhỏ dùng trong color picker
 local function miniButton(parent, text, x, y, w, h, primary)
 	local hoverV, pressV = 0, 0
 	local ctl = {}
@@ -1245,7 +1185,6 @@ local function miniButton(parent, text, x, y, w, h, primary)
 	return ctl
 end
 
---Khoá cuộn của window khi đang kéo slider (chống cuộn nhầm trên điện thoại)
 local function lockScroll(holder, locked)
 	local root = holder.root or holder
 	if root.scroller then
@@ -1253,8 +1192,6 @@ local function lockScroll(holder, locked)
 	end
 end
 
---Đếm công tắc (đang bật, tổng) của một holder và mọi Folder con của nó.
---Đặt trong bảng library vì file đã chạm giới hạn 200 biến local ở cấp file.
 function library._countToggles(holder)
 	local on, total = 0, 0
 	for _, o in ipairs(holder.options) do
@@ -1271,8 +1208,6 @@ function library._countToggles(holder)
 	return on, total
 end
 
---Cập nhật phụ đề của Window ("4 / 11 đang bật") và chip đếm của từng Folder ("1/2").
---Toggle gọi hàm này mỗi khi đổi trạng thái; nhiều lần gọi trong cùng một khung hình chỉ chạy một lần.
 function library._recount()
 	if library._recountPending then return end
 	library._recountPending = true
@@ -1286,16 +1221,11 @@ function library._recount()
 	end)
 end
 
---Window và Folder (giao diện "nền đen, điểm nhấn trắng"):
---  Window: thẻ đen bo 22, header nhỉnh hơn một nấc với huy hiệu vuông bo góc (icon, hoặc chữ cái đầu tiêu đề nếu không có icon),
---          tiêu đề + phụ đề đếm số công tắc đang bật, nút chevron tròn. Đường kẻ chân header chỉ hiện khi mở.
---  Folder: khay lõm tối hơn Window (có bóng nhẹ ở mép trên), icon + tên + chip đếm "đang bật/tổng" + chevron.
---          Chip trắng khi có công tắc đang bật, xám tối khi chưa có.
 local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 	local size = subHolder and FOLDER_H or HEADER_H
-	local R = subHolder and 16 or 22 --bo góc
-	local STRIP = subHolder and 0 or 10 --dải đáy của window: nội dung cuộn bị cắt trước mép dưới nên không tràn ra góc bo
-	local padY = subHolder and 8 or 14 --= UIPadding trên + dưới của khung nội dung
+	local R = subHolder and 16 or 22
+	local STRIP = subHolder and 0 or 10
+	local padY = subHolder and 8 or 14
 	local hasContent = #parentTable.options > 0
 	local card, header, titleLabel, cover, hairline
 	local ink = library._fx.ink
@@ -1312,7 +1242,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		stroke(parentTable.main, theme.Fill, 1, 0.93)
 		card = parentTable.main
 		if not library.lite then
-			--bóng nhẹ ở mép trên: Folder trông như một khay lõm. Tạo trước header để nằm dưới chữ.
 			local shade = library:Create("Frame", {
 				Name = "Shade",
 				Size = UDim2.new(1, 0, 0, 14),
@@ -1361,8 +1290,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			Parent = card
 		})
 		corner(header, R)
-		--phần che góc bo phía dưới của header. Roblox không cắt ClipsDescendants theo UICorner,
-		--nên chỉ hiện khi window đang mở và có nội dung (lúc đó đáy header nằm giữa card).
 		cover = library:Create("Frame", {
 			Position = UDim2.new(0, 0, 0.5, 0),
 			Size = UDim2.new(1, 0, 0.5, 0),
@@ -1371,7 +1298,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			Parent = header
 		})
 		parentTable.cover = cover
-		--đường kẻ chân header, chạy suốt chiều ngang; chỉ hiện khi window đang mở
 		hairline = library:Create("Frame", {
 			Position = UDim2.new(0, 0, 1, -1),
 			Size = UDim2.new(1, 0, 0, 1),
@@ -1380,7 +1306,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			Parent = header
 		})
 
-		--hiệu ứng xuất hiện (và ẩn / hiện khi gọi library:Close)
 		local intro = library:Create("UIScale", {Scale = 0.94, Parent = parentTable.main})
 		parentTable.introM = motor(0.94, function(v) intro.Scale = v end, 14, 0.72)
 		task.delay(0.07 * (parentTable.position or 0), function()
@@ -1392,8 +1317,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		return string.upper(string.match(tostring(text), utf8.charpattern) or "")
 	end
 
-	--icon cạnh tiêu đề. Folder: AddFolder(title, icon) -> icon nhỏ bên trái tên.
-	--Window: CreateWindow(title, icon) -> huy hiệu vuông bo góc, icon (hoặc chữ cái đầu) nằm trong huy hiệu.
 	local titleX = subHolder and 12 or 59
 	local titleShift = 0
 	local titleIcon, badge, badgeText
@@ -1449,7 +1372,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		Parent = header
 	})
 
-	--Window: dòng phụ đề dưới tiêu đề. Folder: chip đếm bên phải tên.
 	local subLabel, chip, chipLabel
 	local chipOn = false
 	local CHIP_GRAY = Color3.fromRGB(125, 125, 125)
@@ -1487,11 +1409,9 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		})
 	end
 
-	--Window: có phụ đề thì tiêu đề dịch lên và phụ đề nằm ngay dưới, không có thì tiêu đề nằm giữa header
 	local function layoutHead(showSub)
 		local w = -(titleX + 52)
 		if showSub then
-			--nhãn cao dư một chút (18 / 16) để chân dấu tiếng Việt (ậ, ị, ...) không bị cắt; tâm chữ giữ nguyên
 			titleLabel.Position = UDim2.new(0, titleX, 0.5, -18)
 			titleLabel.Size = UDim2.new(1, w, 0, 18)
 			subLabel.Position = UDim2.new(0, titleX, 0.5, 2)
@@ -1538,7 +1458,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			paintChip()
 		else
 			if total > 0 then
-				subLabel.Text = string.format(library.activeFormat or "%d / %d đang bật", on, total)
+				subLabel.Text = string.format(library.activeFormat or "%d / %d on", on, total)
 			end
 			layoutHead(total > 0)
 		end
@@ -1549,8 +1469,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		end
 	end
 
-	--nút chevron: Window = nút tròn 30px, Folder = chỉ mũi tên. Sáng lên khi rê chuột vào header;
-	--ẩn nếu window / folder chưa có gì để thu gọn
 	local chevD = subHolder and 20 or 30
 	local chevBtn = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -1567,7 +1485,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 
 	local headHoverM = motor(0, function(v)
 		if subHolder then
-			--Folder: khay sáng lên một chút khi rê chuột
 			parentTable.main.BackgroundColor3 = theme.Tray:Lerp(theme.TrayHover, c01(v))
 		else
 			chevBtn.BackgroundTransparency = c01(mix(0.954, 0.9, v))
@@ -1595,9 +1512,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		})
 		padding(parentTable.content, 6, 6, 2, 6)
 	else
-		--Body: khung cắt, cao đúng phần nằm dưới header (= 0 khi window thu gọn). Khung cuộn nằm trong Body và chừa STRIP ở đáy.
-		--Nếu đặt khung cuộn thẳng vào card thì lúc thu gọn nó cao (0 - STRIP) = âm, Roblox vẽ lật ngược lên đè lên đáy header.
-		--Trong Body thì dù âm hay đang trượt dở, phần thừa vẫn bị cắt hết.
 		parentTable.body = library:Create("Frame", {
 			Name = "Body",
 			Position = UDim2.new(0, 0, 0, size),
@@ -1633,8 +1547,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		Parent = parentTable.content
 	})
 
-	--chiều cao tối đa của window: từ vị trí hiện tại tới đáy màn hình. Window xếp lệch (cascade) hoặc bị kéo xuống
-	--vẫn nằm gọn trong màn hình, phần dư cuộn bên trong, nên luôn cuộn tới được mục cuối.
 	local function windowMaxH()
 		local y = parentTable.targetY
 		if not y and parentTable.main then
@@ -1667,7 +1579,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(refreshLayout)
 	parentTable.refreshLayout = refreshLayout
 
-	--đường kẻ + phần che góc của header theo trạng thái mở / thu gọn
 	local hairM, coverToken
 	coverToken = 0
 	if not subHolder then
@@ -1705,7 +1616,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			setOpen(not parentTable.open)
 		end)
 	else
-		--kéo header để di chuyển, bấm nhẹ (không kéo) để thu gọn / mở rộng
 		local pressPos
 		header.InputBegan:Connect(function(input)
 			if isPress(input) then
@@ -1740,7 +1650,6 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		end
 	end
 
-	--Window: tiêu đề nằm giữa cho tới khi có công tắc để đếm
 	if not subHolder then
 		layoutHead(false)
 	end
@@ -1765,18 +1674,15 @@ local function createDivider(option, parent)
 	})
 end
 
---Màu chữ / icon đặt lên nền c: nền sáng -> chữ tối, nền tối -> chữ sáng
 local function onColor(c)
 	local luma = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B
 	return luma > 0.6 and Color3.fromRGB(10, 10, 10) or Color3.fromRGB(255, 255, 255)
 end
 
---Làm mờ một độ trong suốt theo mức vô hiệu hoá dis (0..1)
 local function fade(t, dis)
 	return c01(t + (1 - t) * 0.6 * dis)
 end
 
---Danh sách lắng nghe (option:OnChanged / option:OnClick): trả về {Disconnect}
 local function addListener(option, fn)
 	if typeof(fn) ~= "function" then return {Disconnect = function() end} end
 	option.listeners = option.listeners or {}
@@ -1798,13 +1704,10 @@ local function fireListeners(option, ...)
 	for i, e in ipairs(option.listeners) do copy[i] = e end
 	for _, e in ipairs(copy) do
 		local ok, err = pcall(e.fn, ...)
-		if not ok then warn("[Tora UI] listener lỗi: " .. tostring(err)) end
+		if not ok then warn("[Tora UI] listener error: " .. tostring(err)) end
 	end
 end
 
---Bộ hàm dùng được ngay sau AddToggle / AddButton, kể cả trước library:Init().
---Trước Init chúng chỉ đặt dữ liệu ban đầu; khi control được dựng (Init) thì createToggle / createButton
---ghi đè các hàm có hiệu ứng (SetState, SetText, SetIcon, ...) bằng bản điều khiển giao diện thật.
 local function preInitText(option)
 	setmetatable(option, {__newindex = function(t, i, v)
 		if i == "Text" then
@@ -1872,10 +1775,6 @@ local function buttonApi(option)
 	preInitText(option)
 end
 
---Phần vẽ dùng chung của Toggle / Button, đặt trong library._fx để không tốn thêm biến local ở cấp file (Lua giới hạn 200 biến).
---  ink(color)                    màu chữ / ký hiệu đặt trên nền color: nền sáng -> gần đen, nền tối -> trắng
---  frame(parent, props, radius)  Frame bo góc, trả về (frame, UICorner)
---  check(parent, size, zindex)   dấu tích đậm trong ô toggle, .paint(color, draw, transparency)
 library._fx = {
 	ink = function(c)
 		local luma = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B
@@ -1900,17 +1799,16 @@ function library._fx.check(parent, size, zindex)
 		Parent = parent
 	})
 	local scale = library:Create("UIScale", {Parent = holder})
-	--2 bản icon lệch nhau 1px cho nét đậm. Không vẽ bằng thanh xoay: phần tử xoay có thể không bị cắt trong khung cuộn.
 	local marks = {}
 	for i = 0, 1 do
 		local mark = createIcon(holder, {"lucide:check"}, size, theme.Text)
 		if mark then
-			mark.holder.Name = "CheckMark" --khác tên "Icon" của icon người dùng
+			mark.holder.Name = "CheckMark"
 			mark.holder.Position = UDim2.new(0.5, i, 0.5, 0)
 			marks[#marks + 1] = mark
 		end
 	end
-	local core --dự phòng khi gói icon không tải được: một chấm đặc
+	local core
 	if #marks == 0 then
 		core = library._fx.frame(holder, {
 			Name = "Core",
@@ -1920,7 +1818,6 @@ function library._fx.check(parent, size, zindex)
 		}, 4)
 	end
 	return {
-		--draw 0..1: dấu tích phóng to dần và rõ dần
 		paint = function(color, draw, transparency)
 			holder.Visible = draw > 0.01
 			scale.Scale = 0.45 + 0.55 * draw
@@ -1937,10 +1834,6 @@ function library._fx.check(parent, size, zindex)
 	}
 end
 
---Toggle: cả hàng là một thẻ bo tròn, bên phải là công tắc gạt.
---  Tắt: nền xám đậm, núm xám. Bật: nền màu nhấn (mặc định trắng), núm đảo sang màu đậm.
---  Gạt: núm trượt sang bên kia và nảy nhẹ; nhấn giữ thì núm phình ra một chút.
---Thẻ không đổi màu khi bật (chỉ chữ sáng lên), trạng thái nằm hết ở công tắc. Cả hàng đều bấm được. Giao diện giống nhau ở chế độ lite.
 local function createToggle(option, parent)
 	local onP, hoverV, pressV, disV = option.state and 1 or 0, 0, 0, 0
 	local disabled = option.disabled == true or option.Disabled == true
@@ -1949,11 +1842,11 @@ local function createToggle(option, parent)
 	local fx = library._fx
 	local WHITE = Color3.new(1, 1, 1)
 
-	local SW_W = library._pick(46, 40, 40) --bề rộng công tắc
-	local SW_H = library._pick(28, 24, 24) --chiều cao công tắc
-	local PAD = 3 --khe giữa núm và mép công tắc
-	local KNOB = SW_H - PAD * 2 --đường kính núm
-	local RIGHT = 8 --lề phải của công tắc
+	local SW_W = library._pick(46, 40, 40)
+	local SW_H = library._pick(28, 24, 24)
+	local PAD = 3
+	local KNOB = SW_H - PAD * 2
+	local RIGHT = 8
 	local CARD_R = 12
 	local OFF_TRACK = Color3.fromRGB(52, 52, 52)
 	local OFF_TRACK_HOVER = Color3.fromRGB(66, 66, 66)
@@ -1988,7 +1881,6 @@ local function createToggle(option, parent)
 		Parent = main
 	})
 
-	--công tắc: nền (track) + núm (knob)
 	local track = fx.frame(main, {
 		Name = "Switch",
 		AnchorPoint = Vector2.new(1, 0.5),
@@ -2005,18 +1897,16 @@ local function createToggle(option, parent)
 		BackgroundColor3 = OFF_KNOB,
 		ZIndex = 3,
 	}, KNOB / 2)
-	knobCorner.CornerRadius = UDim.new(0.5, 0) --luôn tròn kể cả lúc núm phình ra
+	knobCorner.CornerRadius = UDim.new(0.5, 0)
 
 	local function paint()
 		local q = c01(onP)
 		local h, p, dis = hoverV, pressV, disV
 		local accent = theme.Accent
 
-		--thẻ
 		main.BackgroundTransparency = fade(mix(0.957, 0.93, h), dis)
 		line.Transparency = fade(mix(0.937, 0.89, h), dis)
 
-		--công tắc: nền xám -> màu nhấn; núm chạy từ trái sang phải, onP vọt nhẹ qua 0..1 nên núm nảy khi gạt xong
 		local kw = KNOB + math.floor(4 * p + 0.5)
 		knob.Size = UDim2.new(0, kw, 0, KNOB)
 		knob.Position = UDim2.new(0, PAD + (SW_W - PAD * 2 - kw) * onP, 0.5, 0)
@@ -2025,7 +1915,6 @@ local function createToggle(option, parent)
 		track.BackgroundTransparency = fade(0, dis)
 		knob.BackgroundTransparency = fade(0, dis)
 
-		--chữ + icon
 		label.TextColor3 = theme.SubText:Lerp(theme.Text, c01(math.max(q, 0.6 * h)))
 		label.TextTransparency = 0.6 * dis
 		paintIcon(icon, label.TextColor3)
@@ -2047,7 +1936,6 @@ local function createToggle(option, parent)
 	end)
 	attachTooltip(main, option)
 
-	--SetState(state, silent): silent = true thì chỉ đổi giao diện + flag, không gọi callback / OnChanged
 	function option:SetState(state, silent)
 		if self.destroyed then return end
 		state = state and true or false
@@ -2067,7 +1955,6 @@ local function createToggle(option, parent)
 		label.Text = self.text
 	end
 
-	--SetIcon(nil) để bỏ icon
 	function option:SetIcon(newIcon)
 		if self.destroyed then return end
 		if icon then icon.holder:Destroy() end
@@ -2127,12 +2014,6 @@ local function createToggle(option, parent)
 	library._recount()
 end
 
---Button: AddButton({text, icon, callback, tooltip, style, color, disabled, visible, loading})
---  style = "default" (mặc định) | "primary" (đặc, màu nhấn) | "danger" (đỏ) | "success" (xanh lá)
---  color = Color3 tự chọn: nút viền / nền nhạt theo màu đó (kết hợp style = "primary" thì nút đặc màu đó)
---Giao diện (kiểu "Morph"): viên thuốc, icon + chữ căn trái, bên phải là nút tròn chứa icon con trỏ bấm.
---  Bấm: màu từ nút tròn quét sang trái phủ kín cả nút, góc nút đổi từ tròn sang bo vuông, icon nhún rồi nảy.
---  Primary: nút đặc có viền sáng, nút tròn đảo màu. Loading: vòng xoay thay icon bấm. Giao diện giống nhau ở chế độ lite.
 local function createButton(option, parent)
 	local hoverV, sweepV, disV, loadV = 0, 0, 0, 0
 	local disabled = option.disabled == true or option.Disabled == true
@@ -2143,9 +2024,9 @@ local function createButton(option, parent)
 	local WHITE = Color3.new(1, 1, 1)
 	local OFF_TEXT = Color3.fromRGB(94, 94, 100)
 	local NK = NumberSequenceKeypoint.new
-	local INSET = 4 --khoảng hở giữa nút tròn và mép nút
-	local DISC = BUTTON_H - INSET * 2 --đường kính nút tròn
-	local R_FULL, R_PRESS = math.floor(BUTTON_H / 2), 11 --bo góc lúc thường / lúc bấm
+	local INSET = 4
+	local DISC = BUTTON_H - INSET * 2
+	local R_FULL, R_PRESS = math.floor(BUTTON_H / 2), 11
 	local ICON_PX, ICON_GAP, LEFT = 15, 7, 14
 
 	local styleName, tint, solid
@@ -2173,7 +2054,6 @@ local function createButton(option, parent)
 	})
 	option.Instance = main
 
-	--viền sáng quanh nút primary
 	local halo, haloCorner = fx.frame(main, {
 		Name = "Halo",
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -2191,7 +2071,6 @@ local function createButton(option, parent)
 	}, R_FULL)
 	local line = stroke(face, WHITE, 1, 0.91)
 
-	--nút tròn bên phải; khi bấm nó dãn sang trái phủ kín mặt nút
 	local disc, discCorner = fx.frame(face, {
 		Name = "Disc",
 		AnchorPoint = Vector2.new(1, 0),
@@ -2201,7 +2080,6 @@ local function createButton(option, parent)
 	}, DISC / 2)
 	local discGrad = library:Create("UIGradient", {Parent = disc})
 
-	--ô chứa icon bấm, luôn nằm ở đầu phải của nút tròn
 	local tap = library:Create("Frame", {
 		Name = "Tap",
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -2212,7 +2090,7 @@ local function createButton(option, parent)
 	})
 	local tapScale = library:Create("UIScale", {Parent = tap})
 	local clickIcon = createIcon(tap, {"lucide:mouse-pointer-click"}, 17, theme.Text)
-	local dotRing, dotLine, dotCore --dự phòng khi gói icon không tải được: vòng tròn + chấm
+	local dotRing, dotLine, dotCore
 	if not clickIcon then
 		local function middle(size)
 			return fx.frame(tap, {
@@ -2241,7 +2119,6 @@ local function createButton(option, parent)
 		Parent = face
 	})
 
-	--icon của người dùng nằm bên trái, chữ nằm sau nó
 	local icon
 	local function makeIcon()
 		icon = createIcon(face, option.icon, ICON_PX, theme.Text)
@@ -2256,7 +2133,6 @@ local function createButton(option, parent)
 	end
 	makeIcon()
 
-	--vòng xoay khi loading: tạo lúc cần (vòng mờ + một cung sáng quay)
 	local spinner, spinGrad, spinConn
 	local spinLines = {}
 	local function makeSpinner()
@@ -2289,7 +2165,6 @@ local function createButton(option, parent)
 		local accent = tint or theme.Accent
 		local onKey = fx.ink(accent)
 
-		--màu theo kiểu nút
 		local faceColor, faceT, lineColor, lineT, textColor, discColor, markColor, haloT
 		if solid then
 			faceColor, faceT = accent, mix(0, 0.08, h)
@@ -2314,16 +2189,13 @@ local function createButton(option, parent)
 			textColor = textColor:Lerp(theme.SubText, c01(loadV))
 		end
 
-		--hình dạng: góc nút và nút tròn đổi theo mức quét p
 		local radius = math.floor(mix(R_FULL, R_PRESS, p) + 0.5)
 		faceCorner.CornerRadius = UDim.new(0, radius)
 		haloCorner.CornerRadius = UDim.new(0, radius + 3)
 		discCorner.CornerRadius = UDim.new(0, math.floor(mix(DISC / 2, 8, p) + 0.5))
 		disc.Size = UDim2.new(p, DISC * (1 - p) - INSET * 2 * p, 1, -INSET * 2)
-		--giữa chừng thì đuôi bên trái của vệt màu mờ đi, hai đầu thì đặc
 		discGrad.Transparency = NumberSequence.new({NK(0, 0.88 * math.sin(math.pi * p)), NK(0.62, 0), NK(1, 0)})
 
-		--vô hiệu hoá: mọi kiểu đều về cùng một màu xám phẳng
 		face.BackgroundColor3 = faceColor:Lerp(WHITE, dis)
 		face.BackgroundTransparency = mix(faceT, 0.97, dis)
 		line.Color = lineColor:Lerp(WHITE, dis)
@@ -2333,14 +2205,12 @@ local function createButton(option, parent)
 		disc.BackgroundColor3 = discColor:Lerp(WHITE, dis)
 		disc.BackgroundTransparency = mix(0, 0.93, dis)
 
-		--chữ đổi màu khi vệt màu quét tới
 		markColor = markColor:Lerp(OFF_TEXT, dis)
 		label.TextColor3 = textColor:Lerp(OFF_TEXT, dis):Lerp(markColor, c01((p - 0.6) / 0.35))
 		label.TextTransparency = solid and 0.4 * c01(loadV) or 0
 		paintIcon(icon, label.TextColor3)
 		setIconTransparency(icon, label.TextTransparency)
 
-		--icon bấm / vòng xoay
 		paintIcon(clickIcon, markColor)
 		if clickIcon then clickIcon.holder.Visible = not loading end
 		if dotRing then
@@ -2361,7 +2231,6 @@ local function createButton(option, parent)
 	local disM = motor(disabled and 1 or 0, function(v) disV = v; paint() end, 20, 1)
 	local loadM = motor(0, function(v) loadV = v; paint() end, 18, 1)
 
-	--vệt màu phủ khi đang giữ nút (held) hoặc ngay sau khi bấm (flashing, để chạm nhanh vẫn thấy quét đủ)
 	local held, flashing, flashToken, touchStart = false, false, 0, nil
 	local function updateSweep()
 		sweepM:Goal((held or flashing) and 1 or 0)
@@ -2387,7 +2256,6 @@ local function createButton(option, parent)
 		held = d
 		updateSweep()
 	end)
-	--cảm ứng: ngón tay kéo đi (đang cuộn window) thì thu vệt màu lại
 	main.InputBegan:Connect(function(input)
 		if input.UserInputType == touchInput then
 			touchStart = input.Position
@@ -2412,7 +2280,6 @@ local function createButton(option, parent)
 	end)
 	attachTooltip(main, option)
 
-	--Fire() / Click(): bấm nút bằng code (chạy cả khi đang vô hiệu hoá / loading)
 	function option:Fire()
 		if self.destroyed then return end
 		activate()
@@ -2425,7 +2292,6 @@ local function createButton(option, parent)
 		label.Text = self.text
 	end
 
-	--SetIcon(nil) để bỏ icon
 	function option:SetIcon(newIcon)
 		if self.destroyed then return end
 		if icon then icon.holder:Destroy() end
@@ -2434,7 +2300,6 @@ local function createButton(option, parent)
 		paint()
 	end
 
-	--SetStyle("primary" | "danger" | "success" | "default", color)
 	function option:SetStyle(style, color)
 		if self.destroyed then return end
 		self.style = style
@@ -2455,7 +2320,6 @@ local function createButton(option, parent)
 		end
 	end
 
-	--SetLoading(true): vòng xoay thay icon bấm, chặn bấm. Dùng khi callback chạy lâu / bất đồng bộ.
 	local function stopSpin()
 		if spinConn then
 			spinConn:Disconnect()
@@ -2515,7 +2379,6 @@ local function createButton(option, parent)
 		end
 	end})
 
-	--loading = true từ lúc khai báo (hoặc đặt bằng option:SetLoading(true) trước Init)
 	if option.loading == true then
 		option.loading = false
 		option:SetLoading(true)
@@ -2632,13 +2495,12 @@ local function createBind(option, parent)
 		if input.UserInputType == moveInput then
 			hoverM:Goal(1)
 		elseif isPress(input) and noKeyboard() and option.hold and not binding then
-			startHold() --điện thoại: giữ ngón tay = giữ phím
+			startHold()
 		end
 	end)
 
 	main.InputEnded:Connect(function(input)
 		if isPress(input) and noKeyboard() then
-			--điện thoại / máy tính bảng không có phím để gán: chạm là chạy luôn
 			if option.hold then
 				stopHold()
 			else
@@ -2711,22 +2573,14 @@ local function createBind(option, parent)
 	end})
 end
 
---[[ ============================================================================
-	SLIDER & LIST v5  (AddSlider / AddList: giao diện Liquid / Split Pill hoàn toàn mới, logic + API giữ nguyên)
-	Cả hai dùng chung một cách làm: dữ liệu + API nằm ở option (dùng được cả TRƯỚC lẫn SAU library:Init()),
-	giao diện chỉ đăng ký option._ui để nhận cập nhật. Callback / listener lỗi chỉ in cảnh báo, không làm hỏng UI.
-============================================================================ ]]
-
---Gọi hàm của người dùng an toàn
 local function safeCall(what, fn, ...)
 	if typeof(fn) ~= "function" then return end
 	local ok, err = pcall(fn, ...)
 	if not ok then
-		warn("[Tora UI] " .. what .. " lỗi: " .. tostring(err))
+		warn("[Tora UI] " .. what .. " error: " .. tostring(err))
 	end
 end
 
---Sự kiện riêng của option (OnRelease...): trả về {Disconnect}
 local function addEvent(option, name, fn)
 	if typeof(fn) ~= "function" then return {Disconnect = function() end} end
 	option.events = option.events or {}
@@ -2753,11 +2607,10 @@ local function fireEvent(option, name, ...)
 	local copy = {}
 	for i, e in ipairs(list) do copy[i] = e end
 	for _, e in ipairs(copy) do
-		safeCall("sự kiện " .. name, e.fn, ...)
+		safeCall("event " .. name, e.fn, ...)
 	end
 end
 
---Biểu tượng nhỏ: ưu tiên icon, không có icon thì tự vẽ bằng thanh (kind = "minus" | "plus" | "x")
 local function glyph(parent, names, kind, size, color)
 	local icon = createIcon(parent, names, size, color)
 	if icon then
@@ -2795,7 +2648,6 @@ local function glyph(parent, names, kind, size, color)
 		bar(len, 2)
 		bar(2, len)
 	elseif kind == "check" then
-		--dấu ✓ vẽ bằng 2 thanh chung một đỉnh (dự phòng khi không có icon)
 		bar(size * 0.42, 2, 45, size * -0.2864, size * 0.1436)
 		bar(size * 0.82, 2, -45, size * 0.1378, size * 0.0022)
 	else
@@ -2814,7 +2666,6 @@ local function glyph(parent, names, kind, size, color)
 	}
 end
 
---Số: nhóm hàng nghìn, tách số từ chuỗi người dùng gõ
 local function groupThousands(s)
 	local sign, int, rest = string.match(s, "^([-+]?)(%d+)(.*)$")
 	if not int then return s end
@@ -2824,7 +2675,6 @@ local function groupThousands(s)
 	return sign .. string.reverse(rev) .. rest
 end
 
---"20", "20-80", "20 – 80", "1,5", "50%"... -> {số, số}
 local function parseNumbers(text, thousands)
 	text = tostring(text)
 	if thousands then
@@ -2832,7 +2682,7 @@ local function parseNumbers(text, thousands)
 	else
 		text = (string.gsub(text, ",", "."))
 	end
-	text = (string.gsub(text, "\226\128[\147\148]", "-")) --gạch ngang dài (en / em dash)
+	text = (string.gsub(text, "\226\128[\147\148]", "-"))
 	local a, b = string.match(text, "^%s*([-+]?%d*%.?%d+)%s*[~:%-]%s*([-+]?%d*%.?%d+)%s*$")
 	if a and b and tonumber(a) and tonumber(b) then
 		return {tonumber(a), tonumber(b)}
@@ -2845,15 +2695,6 @@ local function parseNumbers(text, thousands)
 	return out
 end
 
---============================== SLIDER: DỮ LIỆU + API ==============================
---AddSlider({
---  text, icon, min, max, value, step (= float, increment), default, flag, callback(value | low, high), tooltip,
---  dual = true (hai núm: value = đầu dưới, value2 = đầu trên, minGap = khoảng cách tối thiểu),
---  decimals, prefix, suffix, thousands, format = function(v) -> chuỗi | "%.1f s",
---  marks = {0, 25, 50} | {[0] = "Tắt", [100] = "Max"} | {{value = 50, label = "Giữa"}}, snapToMarks, showRange,
---  editable (ô nhập số, mặc định true), resettable (nút đặt lại, mặc định true), buttons (nút - / + ), bubble (bóng giá trị khi kéo),
---  live = false (chỉ gọi callback khi thả tay), fillFrom (số - thanh màu bắt đầu từ đó), disabled, visible
---})
 local function sliderSnap(option, v)
 	v = tonumber(v)
 	if v == nil or v ~= v then v = option.min end
@@ -2946,7 +2787,7 @@ end
 
 local function sliderWriteFlag(option)
 	if option.dual then
-		library.flags[option.flag] = {option.value, option.value2} --mảng thuần để JSONEncode lưu config được
+		library.flags[option.flag] = {option.value, option.value2}
 	else
 		library.flags[option.flag] = option.value
 	end
@@ -2962,7 +2803,7 @@ local function sliderInit(option)
 
 	local step = tonumber(option.step) or tonumber(option.float) or tonumber(option.increment)
 	if not step or step <= 0 then
-		step = (max - min) <= 1 and 0.01 or 1 --khoảng 0..1 mà bước 1 thì vô nghĩa
+		step = (max - min) <= 1 and 0.01 or 1
 	end
 	option.step, option.float = step, step
 	option.dual = option.dual == true or option.range == true
@@ -2994,7 +2835,7 @@ end
 
 local function sliderEmit(option)
 	if option.live == false and option._dragging then
-		option._pending = true --chỉ gọi một lần khi thả tay
+		option._pending = true
 		return
 	end
 	if option.dual then
@@ -3006,7 +2847,6 @@ local function sliderEmit(option)
 	end
 end
 
---which: 1 / 2 = đang kéo đầu dưới / đầu trên (không cho hai đầu vượt nhau)
 local function sliderCommit(option, lo, hi, silent, force, which)
 	local nlo, nhi = option.value, option.value2
 	if lo ~= nil then nlo = sliderSnap(option, lo) end
@@ -3038,7 +2878,6 @@ local function sliderCommit(option, lo, hi, silent, force, which)
 end
 
 local function sliderApi(option)
-	--SetValue(v, silent) | dual: SetValue(low, high, silent) | SetValue({low, high}, silent)
 	function option:SetValue(a, b, c)
 		if self.destroyed then return end
 		local lo, hi, silent
@@ -3118,7 +2957,6 @@ local function sliderApi(option)
 	function option:SetPrefix(s) self.prefix = s; sliderBuildMarks(self); refresh(self); if self._ui then self._ui.layout() end end
 	function option:SetDecimals(n) self.decimals = n; sliderBuildMarks(self); refresh(self); if self._ui then self._ui.layout() end end
 	function option:SetFormat(f) self.format = f; sliderBuildMarks(self); refresh(self); if self._ui then self._ui.layout() end end
-	--gọi lại callback + listener với giá trị hiện tại
 	function option:Fire()
 		if self.destroyed then return end
 		sliderEmit(self)
@@ -3196,13 +3034,6 @@ local function sliderApi(option)
 	end})
 end
 
---============================== SLIDER: GIAO DIỆN ==============================
---Thiết kế "Fader": một thẻ gồm hàng đầu (icon + tên bên trái, nút đặt lại + ô giá trị bên phải) và một đường trượt riêng bên dưới.
---Đường trượt dày, khối lấp màu nhấn chạy tới tâm tay cầm; tay cầm là núm TRÒN (chấm màu nhấn ở giữa, bóng đổ, quầng sáng khi kéo).
---KHÔNG còn vùng chết: ô giá trị nằm ở hàng đầu, cả dải đường trượt (kể cả hai lề) đều bấm / kéo được.
---Chạm sát tay cầm là kéo ngay (giá trị không bị giật), chạm chỗ khác thì nhảy tới chỗ chạm, vuốt NGANG thì kéo, vuốt DỌC vẫn cuộn menu.
---Nút - / + nằm hai đầu đường trượt, vạch chia nằm dưới đường trượt, nhãn mốc nằm cuối thẻ.
---Kéo slider dùng chung một bộ kết nối toàn cục (nhiều slider cũng chỉ tốn 2 kết nối)
 local sliderDrag = {}
 local function ensureSliderHooks()
 	if sliderDrag.hooked then return end
@@ -3210,7 +3041,6 @@ local function ensureSliderHooks()
 	bind(inputService.InputChanged, function(input)
 		local p = sliderDrag.pending
 		if p and input == p.input then
-			--ngón tay vừa chạm vào slider: vuốt ngang -> kéo, vuốt dọc -> nhường cho thao tác cuộn
 			local d = input.Position - p.start
 			if math.abs(d.X) > 6 and math.abs(d.X) >= math.abs(d.Y) then
 				sliderDrag.pending = nil
@@ -3231,7 +3061,7 @@ local function ensureSliderHooks()
 		local p = sliderDrag.pending
 		if p and input == p.input then
 			sliderDrag.pending = nil
-			p.tap(input) --chạm nhanh, không vuốt: đặt giá trị tại chỗ chạm
+			p.tap(input)
 		end
 		local a = sliderDrag.active
 		if a and (input.UserInputType ~= touchInput or input == a.input) then
@@ -3246,8 +3076,6 @@ local function ensureSliderHooks()
 	end)
 end
 
---Bóng hiện giá trị nổi phía trên mép khối lấp khi đang kéo (dùng chung, nằm trên cùng nên không bị cắt).
---Dạng viên thuốc kính tối, viền màu nhấn, có chấm màu nhấn đứng trước số.
 local bubble = {}
 local function ensureBubble()
 	if bubble.frame or not library.root then return end
@@ -3296,7 +3124,6 @@ local function ensureBubble()
 	end, 26, 1)
 end
 
---px, py: toạ độ pixel thật (màn hình) của điểm mà bóng chỉ vào
 local function placeBubble(text, px, py)
 	ensureBubble()
 	if not bubble.frame then return end
@@ -3316,7 +3143,6 @@ local function hideBubble()
 	if bubble.motor then bubble.motor:Goal(0) end
 end
 
---Màu lõi của núm kéo: màu nhấn; riêng nền nhấn quá sáng (trắng) thì dùng xám đậm để lõi vẫn nhìn thấy
 function library._knobCore()
 	local c = theme.Accent
 	local luma = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B
@@ -3324,7 +3150,6 @@ function library._knobCore()
 	return c
 end
 
---Lớp ánh sáng chéo rất nhẹ phủ lên "thẻ": sáng ở góc trái, mờ dần sang phải
 function library._cardSheen(parent)
 	return library:Create("UIGradient", {
 		Transparency = NumberSequence.new({
@@ -3337,13 +3162,13 @@ function library._cardSheen(parent)
 end
 
 local function createSlider(option, parent)
-	local HEAD_H = library._pick(24, 22, 20) --hàng đầu: tên + ô giá trị
+	local HEAD_H = library._pick(24, 22, 20)
 	local FIELD_H = HEAD_H - 2
-	local THUMB_D = library._pick(30, 26, 26) --đường kính núm kéo (hình tròn)
+	local THUMB_D = library._pick(30, 26, 26)
 	local THUMB_W, THUMB_H = THUMB_D, THUMB_D
-	local INSET = THUMB_D / 2 --tâm tay cầm chạy từ INSET tới (rộng - INSET) nên tay cầm không bao giờ tràn ra ngoài đường trượt
+	local INSET = THUMB_D / 2
 	local ZONE_H = THUMB_H + 4
-	local TRK = library._pick(8, 6, 7) --độ dày đường trượt
+	local TRK = library._pick(8, 6, 7)
 	local PAD_T = library._pick(8, 6, 5)
 	local PAD_B = library._pick(6, 4, 3)
 	local PAD_X = 12
@@ -3351,7 +3176,7 @@ local function createSlider(option, parent)
 	local LABEL_H = 12
 	local ZONE_Y = PAD_T + HEAD_H
 	local BASE_H = ZONE_Y + ZONE_H + PAD_B
-	local GRAB = INSET + 8 --cảm ứng: chạm cách tâm tay cầm không quá chừng này là bắt được tay cầm ngay
+	local GRAB = INSET + 8
 	local GRAB_MOUSE = INSET + 3
 	local dual = option.dual == true
 	local disabled = option.disabled == true or option.Disabled == true
@@ -3382,7 +3207,6 @@ local function createSlider(option, parent)
 		return library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = obj})
 	end
 
-	--============ thẻ ============
 	local main = library:Create("Frame", {
 		Name = "Slider",
 		LayoutOrder = option.position,
@@ -3397,7 +3221,6 @@ local function createSlider(option, parent)
 	local ring = stroke(main, theme.Fill, 1, 0.937)
 	library._cardSheen(main)
 
-	--hàng đầu: icon + tên bên trái, (nút đặt lại +) ô giá trị bên phải
 	local icon, shift = rowIcon(option, main, PAD_X, 0, PAD_T + HEAD_H / 2)
 	local title = library:Create("TextLabel", {
 		Name = "Title",
@@ -3412,7 +3235,6 @@ local function createSlider(option, parent)
 		Parent = main
 	})
 
-	--============ đường trượt ============
 	local zone = library:Create("Frame", {
 		Name = "Zone",
 		Position = UDim2.new(0, PAD_X, 0, ZONE_Y),
@@ -3432,7 +3254,6 @@ local function createSlider(option, parent)
 	pill(track)
 	local trackLine = stroke(track, theme.Fill, 1, 0.94)
 
-	--khối lấp: màu nhấn chuyển sắc, kết thúc đúng tại tâm tay cầm
 	local fill = library:Create("Frame", {
 		Name = "Fill",
 		AnchorPoint = Vector2.new(0, 0.5),
@@ -3443,7 +3264,6 @@ local function createSlider(option, parent)
 	accentGradient(fill, 0)
 	local glow
 	if not library.lite then
-		--quầng sáng mờ quanh khối lấp
 		glow = library:Create("Frame", {
 			Name = "Glow",
 			AnchorPoint = Vector2.new(0.5, 0.5),
@@ -3456,7 +3276,6 @@ local function createSlider(option, parent)
 		pill(glow)
 	end
 
-	--vạch chia nằm dưới đường trượt
 	local ticks = library:Create("Frame", {
 		Name = "Ticks",
 		Size = UDim2.new(1, 0, 1, 0),
@@ -3464,7 +3283,6 @@ local function createSlider(option, parent)
 		Parent = zone
 	})
 
-	--tay cầm: núm tròn, chấm màu nhấn ở giữa (to lên khi kéo), bóng đổ phía dưới, quầng sáng khi kéo
 	local function capInk()
 		local c = theme.Text
 		local luma = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B
@@ -3530,7 +3348,6 @@ local function createSlider(option, parent)
 	local thumbA = makeThumb()
 	local thumbB = dual and makeThumb() or nil
 
-	--nhãn mốc nằm cuối thẻ
 	local labels = library:Create("Frame", {
 		Name = "Labels",
 		Position = UDim2.new(0, PAD_X, 0, ZONE_Y + ZONE_H - 2),
@@ -3539,7 +3356,6 @@ local function createSlider(option, parent)
 		Parent = main
 	})
 
-	--vùng bấm / kéo: toàn bộ dải đường trượt (kể cả lề hai bên) -> không còn vùng chết
 	local hit = library:Create("Frame", {
 		Name = "Hit",
 		Position = UDim2.new(0, 0, 0, ZONE_Y - 4),
@@ -3548,7 +3364,6 @@ local function createSlider(option, parent)
 		Parent = main
 	})
 
-	--ô giá trị (gõ số trực tiếp) nằm trên hàng đầu, tách hẳn khỏi đường trượt
 	local field = library:Create("Frame", {
 		Name = "Value",
 		AnchorPoint = Vector2.new(1, 0.5),
@@ -3570,7 +3385,6 @@ local function createSlider(option, parent)
 		Parent = field
 	})
 
-	--nút đặt lại (chỉ hiện khi giá trị khác mặc định): nút tròn bật ra bên trái ô giá trị
 	local resetBtn = library:Create("TextButton", {
 		Name = "Reset",
 		AnchorPoint = Vector2.new(1, 0.5),
@@ -3586,7 +3400,6 @@ local function createSlider(option, parent)
 	local resetScale = library:Create("UIScale", {Scale = 0.6, Parent = resetBtn})
 	local resetGlyph = glyph(resetBtn, {"lucide:rotate-ccw", "lucide:undo-2", "lucide:refresh-ccw"}, "x", FIELD_H - 8, theme.SubText)
 
-	--màn che khi vô hiệu hoá (nằm trên cùng)
 	local veil = library:Create("Frame", {
 		Name = "Veil",
 		ZIndex = 8,
@@ -3598,7 +3411,6 @@ local function createSlider(option, parent)
 	})
 	corner(veil, 12)
 
-	--nút - / + (chỉ khi buttons = true, một tay cầm): hai nút bo vuông ở hai đầu đường trượt
 	local function makeStep(kind)
 		local b = library:Create("TextButton", {
 			Name = kind,
@@ -3614,7 +3426,6 @@ local function createSlider(option, parent)
 		return {button = b, stroke = s, glyph = g, hover = 0, dir = kind == "minus" and -1 or 1}
 	end
 
-	--============ giá trị hiển thị ============
 	local function editText()
 		if dual then return tostring(option.value) .. " - " .. tostring(option.value2) end
 		return tostring(option.value)
@@ -3636,7 +3447,6 @@ local function createSlider(option, parent)
 		local text = shownText()
 		inputvalue.Text = text
 		local w = textService:GetTextSize(text, 12, Enum.Font.RobotoMono, Vector2.new(9e9, 9e9)).X + 20
-		--làm tròn lên bội số của 4 để ô không rung khi số đổi liên tục lúc kéo
 		valW = math.clamp(math.ceil(w / 4) * 4, dual and 80 or 48, math.max(80, math.floor((WIDTH - 16) * 0.55)))
 		layoutTitle()
 	end
@@ -3650,7 +3460,6 @@ local function createSlider(option, parent)
 		end
 	end
 
-	--vạch chia + nhãn mốc (vị trí theo cùng phép ánh xạ với tay cầm: f * rộng + INSET * (1 - 2f))
 	local function buildMarks()
 		for _, n in ipairs(tickNodes) do n.node:Destroy() end
 		for _, n in ipairs(labelNodes) do n.node:Destroy() end
@@ -3730,7 +3539,6 @@ local function createSlider(option, parent)
 		hit.Size = UDim2.new(1, -hitL * 2, 1, -(ZONE_Y - 4))
 	end
 
-	--============ vẽ ============
 	local function paintThumb(t, f, active)
 		local on = active and c01(slideV) or 0
 		t.holder.Position = UDim2.new(f, INSET * (1 - 2 * f), 0.5, 0)
@@ -3759,14 +3567,12 @@ local function createSlider(option, parent)
 		end
 		local act = c01(math.max(hoverV, slideV))
 
-		--thẻ
 		main.BackgroundTransparency = c01(mix(mix(0.957, 0.93, hoverV), 0.9, slideV))
 		ring.Color = theme.Fill:Lerp(theme.Accent, c01(slideV) * 0.55)
 		ring.Transparency = c01(mix(mix(0.937, 0.89, hoverV), 0.45, slideV))
 		title.TextColor3 = theme.Dim:Lerp(theme.Text, act)
 		paintIcon(icon, theme.SubText:Lerp(theme.Text, act))
 
-		--đường trượt + khối lấp (cạnh khối lấp trùng tâm tay cầm; chạm mép thì tràn ra tới đầu đường trượt)
 		track.BackgroundTransparency = c01(mix(0.86, 0.78, act))
 		trackLine.Color = theme.Fill
 		trackLine.Transparency = c01(mix(0.94, 0.86, act))
@@ -3782,7 +3588,6 @@ local function createSlider(option, parent)
 			glow.BackgroundTransparency = c01(mix(0.9, 0.7, slideV))
 		end
 
-		--tay cầm
 		if dual then
 			paintThumb(thumbA, fracA, activeThumb == 1)
 			paintThumb(thumbB, fracB, activeThumb == 2)
@@ -3797,7 +3602,6 @@ local function createSlider(option, parent)
 			t.node.BackgroundColor3 = lit and theme.Accent or theme.SubText
 			t.node.BackgroundTransparency = lit and 0.2 or 0.5
 		end
-		--nhãn sáng lên khi tay cầm tới gần
 		for _, l in ipairs(labelNodes) do
 			local near = math.abs(l.f - fracA)
 			if dual then near = math.min(near, math.abs(l.f - fracB)) end
@@ -3807,7 +3611,6 @@ local function createSlider(option, parent)
 		veil.Visible = dis > 0.01
 		veil.BackgroundTransparency = c01(1 - 0.55 * dis)
 
-		--ô giá trị
 		local focusAmt = c01(math.max(slideV, focusV))
 		field.BackgroundTransparency = c01(mix(mix(0.9, 0.84, hoverV), 0.76, focusAmt))
 		fieldLine.Color = theme.Fill:Lerp(theme.Accent, focusAmt)
@@ -3843,8 +3646,6 @@ local function createSlider(option, parent)
 	local focusM = motor(0, function(v) focusV = v; paint() end, 22, 1)
 	resetM = motor(0, function(v) resetV = v; paint() end, 22, 1)
 
-	--============ ánh xạ vị trí ngón tay <-> giá trị ============
-	--tâm tay cầm chạy từ trái + INSET tới phải - INSET (pixel thật = đơn vị UI * library.uiScale)
 	local function trackMetrics()
 		local inset = INSET * math.max(library.uiScale, 0.01)
 		return zone.AbsolutePosition.X + inset, math.max(zone.AbsoluteSize.X - inset * 2, 1)
@@ -3862,7 +3663,6 @@ local function createSlider(option, parent)
 		placeBubble(text, thumbX(useB and 2 or 1), zone.AbsolutePosition.Y - lift)
 	end
 
-	--============ kéo ============
 	local function dragTo(f)
 		local v = option.min + c01(f) * getRange()
 		if dual then
@@ -3880,7 +3680,6 @@ local function createSlider(option, parent)
 		local left, width = trackMetrics()
 		local px = input.Position.X + grabDX
 		if inputService:IsKeyDown(Enum.KeyCode.LeftShift) or inputService:IsKeyDown(Enum.KeyCode.RightShift) then
-			--giữ Shift: kéo chậm gấp 10 lần để chỉnh tinh
 			if not precise then
 				precise = true
 				anchorX = px
@@ -3912,8 +3711,6 @@ local function createSlider(option, parent)
 		end
 	end
 
-	--jump = true: luôn nhảy tới chỗ chạm. Ngược lại, nếu điểm bấm nằm sát một tay cầm thì BẮT tay cầm đó
-	--(giữ nguyên độ lệch giữa ngón tay và tâm tay cầm nên giá trị không bị giật khi vừa chạm)
 	beginSlide = function(input, jump)
 		if sliding or disabled then return end
 		if sliderDrag.active then sliderDrag.active.stop() end
@@ -3956,7 +3753,6 @@ local function createSlider(option, parent)
 		updateBubble()
 	end
 
-	--chạm nhanh bằng ngón tay: nhảy tới chỗ chạm rồi thả luôn
 	local function tapTo(input)
 		beginSlide(input, true)
 		if sliderDrag.active and sliderDrag.active.input == input then
@@ -3975,10 +3771,8 @@ local function createSlider(option, parent)
 				local px = input.Position.X
 				local reach = GRAB * library.uiScale
 				if math.abs(px - thumbX(1)) <= reach or (dual and math.abs(px - thumbX(2)) <= reach) then
-					--chạm sát tay cầm: kéo ngay, không phải chờ
 					beginSlide(input)
 				else
-					--chạm chỗ khác: chờ xem ngón tay vuốt ngang (kéo) hay vuốt dọc (cuộn menu)
 					sliderDrag.pending = {
 						owner = option,
 						input = input,
@@ -3999,7 +3793,6 @@ local function createSlider(option, parent)
 		hoverM:Goal(h and 1 or 0)
 	end)
 
-	--nút - / + : giữ để lặp lại, giữ Shift để nhảy 10 bước
 	local function stepBy(dir)
 		if disabled or option.destroyed then return end
 		local mult = (inputService:IsKeyDown(Enum.KeyCode.LeftShift) or inputService:IsKeyDown(Enum.KeyCode.RightShift)) and 10 or 1
@@ -4019,7 +3812,6 @@ local function createSlider(option, parent)
 		end)
 	end
 
-	--nút đặt lại
 	resetBtn.Activated:Connect(function()
 		if disabled then return end
 		resetGlyph.holder.Rotation = 0
@@ -4027,7 +3819,6 @@ local function createSlider(option, parent)
 		option:Reset()
 	end)
 
-	--ô nhập số
 	local editable = option.editable ~= false
 	local function applyEditable()
 		editable = option.editable ~= false
@@ -4122,16 +3913,6 @@ local function createSlider(option, parent)
 	paint()
 end
 
---============================== LIST: DỮ LIỆU + API ==============================
---AddList({
---  text, icon, values = {"A", "B", {name = "C", value = 3, icon = "lucide:zap", description = "mô tả", disabled = false, color = Color3}},
---  value (mục chọn sẵn; mặc định mục đầu tiên), flag, callback(value, key) | multi: callback(danhSách, mụcVừaĐổi, đangChọn), tooltip,
---  multi = true (chọn nhiều; value = {"A", "B"}), search = true | false (mặc định tự hiện khi > 7 mục), sort = true,
---  nullable = true (bấm lại mục đang chọn để bỏ chọn), closeOnSelect, maxVisible (số dòng tối đa, mặc định 5),
---  placeholder, searchPlaceholder, emptyText, selectAllText, clearText, actions = false (ẩn nút Chọn tất cả / Bỏ chọn),
---  disabled, visible
---})
---Mục dạng bảng: callback nhận value gốc nếu có field value, không thì nhận tên mục.
 local function listMakeEntry(v)
 	if type(v) == "table" then
 		local raw = v.value
@@ -4140,7 +3921,7 @@ local function listMakeEntry(v)
 		if name == nil then name = raw end
 		if name == nil then return nil end
 		local e = {name = tostring(name), raw = raw}
-		e.key = tostring(v.key or v.Key or e.name) --tên mục là khoá; trùng tên thì đặt thêm field key
+		e.key = tostring(v.key or v.Key or e.name)
 		e.icon = v.icon or v.Icon
 		local desc = v.description or v.Description or v.desc or v.Desc or v.subtitle
 		if desc ~= nil and tostring(desc) ~= "" then e.desc = tostring(desc) end
@@ -4199,7 +3980,6 @@ local function listSelectedKeys(option)
 	return out
 end
 
---cập nhật option.value + flag theo option.selected
 local function listSync(option)
 	local keys = listSelectedKeys(option)
 	if option.multi then
@@ -4231,7 +4011,6 @@ local function listEmit(option, key, state)
 	end
 end
 
---force: luôn gọi callback kể cả khi không đổi (chọn lại cùng mục ở chế độ một lựa chọn)
 local function listCommit(option, sel, silent, key, state, force)
 	local before = option.selected
 	local changed = false
@@ -4286,7 +4065,7 @@ local function listInit(option)
 		end
 	else
 		if initial == nil then
-			initial = option.entries[1] and option.entries[1].key or "" --mặc định: mục đầu tiên
+			initial = option.entries[1] and option.entries[1].key or ""
 		end
 		initial = tostring(initial)
 		if initial ~= "" then
@@ -4350,7 +4129,6 @@ local function listApi(option)
 			listCommit(self, sel, silent, e.key, false, true)
 		end
 	end
-	--thay toàn bộ danh sách; mục đang chọn còn trong danh sách mới thì giữ, không thì bỏ chọn (không gọi callback)
 	function option:SetValues(list)
 		if self.destroyed then return end
 		self.entries, self.byKey = {}, {}
@@ -4489,7 +4267,6 @@ local function listApi(option)
 		e.disabled = state and true or false
 		if self._ui then self._ui.itemState(e) end
 	end
-	--cập nhật một mục: props = {name, value, icon, description, disabled, color} (icon / description / color = false để xoá)
 	function option:UpdateValue(v, props)
 		if self.destroyed or type(props) ~= "table" then return end
 		local e = listFind(self, v)
@@ -4526,7 +4303,6 @@ local function listApi(option)
 	function option:GetCount() return #self.entries end
 	function option:IsOpen() return self.open == true end
 	function option:IsVisible() return self.visible ~= false end
-	--gọi lại callback + listener với lựa chọn hiện tại
 	function option:Fire()
 		if self.destroyed then return end
 		listEmit(self, nil, nil)
@@ -4609,14 +4385,6 @@ local function listApi(option)
 	end})
 end
 
---============================== LIST: GIAO DIỆN ==============================
---Thiết kế "Split Pill": ô chọn là MỘT viên thuốc kính lõm chia làm hai nửa - bên trái là icon + tên danh sách,
---bên phải là viên thuốc nhỏ chứa giá trị đang chọn (đóng: kính nhạt, mở: ĐẢO MÀU thành khối màu nhấn đặc kèm mũi tên lật lên).
---Chọn nhiều: giá trị tự gộp "A, B  +2" cho vừa chỗ (không còn chip).
---Popup kiểu Spotlight: tiêu đề mảnh + số lượng, ô tìm kiếm không khung chỉ có một đường kẻ sáng lên khi gõ,
---mỗi dòng là một "viên" bo tròn: chọn một -> dòng đặc màu nhấn chữ đảo màu; chọn nhiều -> dòng nhuộm màu nhấn + vòng tròn tích.
---Mép trên / dưới danh sách mờ dần khi còn nội dung cuộn, chân popup là hai nút chữ (Chọn tất cả | Bỏ chọn).
---Phím điều hướng cho popup đang mở (Lên / Xuống / Enter / Esc) - một kết nối dùng chung
 local listKeys = {}
 local function ensureListKeys()
 	if listKeys.hooked then return end
@@ -4631,16 +4399,16 @@ end
 
 local function createList(option, parent, holder)
 	local SEARCH_MIN = 7
-	local BUILD_NOW, BUILD_CHUNK = 60, 40 --danh sách lớn: dựng dần để không giật
+	local BUILD_NOW, BUILD_CHUNK = 60, 40
 	local buildToken, cursorKey = 0, nil
 	local NK = NumberSequenceKeypoint.new
 	local multi = option.multi == true
 	local disabled = option.disabled == true or option.Disabled == true
 	option.disabled = disabled
 	option.visible = option.visible ~= false and option.Visible ~= false
-	local FIELD = library._pick(46, 42, 40) --chiều cao ô chọn
-	local CAP_H = FIELD - 10 --chiều cao viên thuốc giá trị
-	local ROW = ITEM_H + 4 --chiều cao một dòng trong popup
+	local FIELD = library._pick(46, 42, 40)
+	local CAP_H = FIELD - 10
+	local ROW = ITEM_H + 4
 	local HEAD_H = option.header == false and 0 or 30
 	local SEARCH_H = 40
 	local FOOT_H = 42
@@ -4658,7 +4426,6 @@ local function createList(option, parent, holder)
 		return math.ceil(textService:GetTextSize(s, size, font, Vector2.new(9e9, 9e9)).X)
 	end
 
-	--============ ô chọn: viên thuốc kính lõm ============
 	local main = library:Create("TextButton", {
 		Name = "List",
 		LayoutOrder = option.position,
@@ -4692,7 +4459,6 @@ local function createList(option, parent, holder)
 		})
 	end
 
-	--icon (mặc định có icon danh sách; icon = false để tắt)
 	local icon, shift = nil, 0
 	local function buildIcon()
 		if icon then
@@ -4724,7 +4490,6 @@ local function createList(option, parent, holder)
 		Parent = shell
 	})
 
-	--nửa phải: viên thuốc giá trị
 	local cap = library:Create("Frame", {
 		Name = "Value",
 		AnchorPoint = Vector2.new(1, 0.5),
@@ -4750,7 +4515,6 @@ local function createList(option, parent, holder)
 	local chevron = createChevron(cap, 12, theme.SubText)
 	chevron.holder.Position = UDim2.new(1, -17, 0.5, 0)
 
-	--nút xoá lựa chọn (chọn nhiều, hoặc nullable): nút tròn nhỏ bên trái viên thuốc giá trị
 	local clearBtn = library:Create("TextButton", {
 		Name = "Clear",
 		AnchorPoint = Vector2.new(1, 0.5),
@@ -4774,10 +4538,8 @@ local function createList(option, parent, holder)
 		clearBtn.Position = UDim2.new(1, -(5 + valW + 6), 0.5, 0)
 	end
 
-	--============ popup ============
 	local wrapper, body, scale = createPopup(WIDTH - 16, 100)
 	do
-		--bo tròn hơn, viền mảnh sáng ở trên và tối dần xuống dưới
 		local bodyCorner = body:FindFirstChildOfClass("UICorner")
 		if bodyCorner then bodyCorner.CornerRadius = UDim.new(0, 16) end
 		local bodyStroke = body:FindFirstChildOfClass("UIStroke")
@@ -4790,7 +4552,6 @@ local function createList(option, parent, holder)
 			})
 		end
 		body.BackgroundColor3 = BODY_BG
-		--vệt sáng rất nhẹ ở mép trên popup
 		local sheen = library:Create("Frame", {
 			Name = "Sheen",
 			Size = UDim2.new(1, 0, 0, 64),
@@ -4805,7 +4566,6 @@ local function createList(option, parent, holder)
 		})
 	end
 
-	--tiêu đề popup: chấm màu nhấn + tên danh sách ... số lượng
 	local headerBox = library:Create("Frame", {
 		Name = "Header",
 		Size = UDim2.new(1, 0, 0, HEAD_H),
@@ -4860,7 +4620,6 @@ local function createList(option, parent, holder)
 		return names
 	end
 
-	--chọn nhiều: gộp tên cho vừa chỗ, thiếu chỗ thì "A, B  +2"
 	local function fitNames(names, avail)
 		local font = Enum.Font.GothamSemibold
 		if textW(table.concat(names, ", "), 12, font) <= avail then
@@ -4898,7 +4657,7 @@ local function createList(option, parent, holder)
 		local maxCap = math.max(84, math.floor(rowWidth() * 0.58))
 		local text
 		if not hasValue then
-			text = tostring(option.placeholder or "Chọn...")
+			text = tostring(option.placeholder or "Select...")
 		elseif multi then
 			text = fitNames(names, maxCap - 44)
 		else
@@ -4907,7 +4666,6 @@ local function createList(option, parent, holder)
 		listvalue.Text = text
 		valW = math.clamp(textW(text, 12, Enum.Font.GothamSemibold) + 46, 76, maxCap)
 		layoutField()
-		--số lượng ở tiêu đề popup
 		local label = multi and (count .. "/" .. #option.entries) or tostring(#option.entries)
 		countText.Text = label
 		local cw = textW(label, 11, Enum.Font.Code) + 4
@@ -4927,7 +4685,6 @@ local function createList(option, parent, holder)
 		setIconTransparency(icon, 0.55 * dis)
 		caption.TextColor3 = theme.Dim:Lerp(theme.Text, act)
 		caption.TextTransparency = 0.55 * dis
-		--viên thuốc giá trị: mở -> đặc màu nhấn, chữ + mũi tên đảo màu
 		cap.BackgroundColor3 = theme.Fill:Lerp(theme.Accent, o)
 		cap.BackgroundTransparency = fade(c01(mix(mix(0.9, 0.84, hoverV), 0.02, o)), dis)
 		capLine.Transparency = fade(c01(mix(0.92, 1, o)), dis)
@@ -4943,7 +4700,6 @@ local function createList(option, parent, holder)
 	local openM = motor(0, function(v) openV = v; paint() end, 20, 0.9)
 	local disM = motor(disabled and 1 or 0, function(v) disV = v; paint() end, 20, 1)
 
-	--viên thuốc giá trị phải tính lại khi ô đổi độ rộng
 	local lastW = 0
 	main:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 		local w = main.AbsoluteSize.X
@@ -4953,7 +4709,6 @@ local function createList(option, parent, holder)
 		end
 	end)
 
-	--ô tìm kiếm: không khung, chỉ có đường kẻ chân; đường sáng màu nhấn loe ra từ giữa khi gõ
 	local searchHolder = library:Create("Frame", {
 		Position = UDim2.new(0, 0, 0, HEAD_H),
 		Size = UDim2.new(1, 0, 0, SEARCH_H),
@@ -4972,7 +4727,7 @@ local function createList(option, parent, holder)
 		Position = UDim2.new(0, searchX, 0, 0),
 		Size = UDim2.new(1, -(searchX + 40), 1, 0),
 		BackgroundTransparency = 1,
-		PlaceholderText = tostring(option.searchPlaceholder or "Tìm kiếm..."),
+		PlaceholderText = tostring(option.searchPlaceholder or "Search..."),
 		PlaceholderColor3 = theme.Muted,
 		TextSize = 13,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -5037,7 +4792,6 @@ local function createList(option, parent, holder)
 		Parent = content
 	})
 
-	--mép trên / dưới danh sách mờ dần khi còn nội dung cuộn
 	local FADE_H = 18
 	local fadeTop = library:Create("Frame", {
 		ZIndex = 5,
@@ -5079,7 +4833,7 @@ local function createList(option, parent, holder)
 	local emptyLabel = library:Create("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 48),
 		BackgroundTransparency = 1,
-		Text = tostring(option.emptyText or "Không có kết quả"),
+		Text = tostring(option.emptyText or "No results"),
 		TextSize = 12,
 		TextColor3 = theme.Muted,
 		Visible = false,
@@ -5090,7 +4844,6 @@ local function createList(option, parent, holder)
 		searchBox.PlaceholderColor3 = theme.Muted
 	end)
 
-	--chân popup: Chọn tất cả | Bỏ chọn (chọn nhiều) - hai nút chữ, không khung
 	local footer = library:Create("Frame", {
 		Size = UDim2.new(1, 0, 0, FOOT_H),
 		BackgroundTransparency = 1,
@@ -5130,14 +4883,13 @@ local function createList(option, parent, holder)
 		b.Activated:Connect(onClick)
 		return b
 	end
-	footerButton(tostring(option.selectAllText or "Chọn tất cả"), 0, 8, true, function()
+	footerButton(tostring(option.selectAllText or "Select all"), 0, 8, true, function()
 		if not disabled then option:SelectAll() end
 	end)
-	footerButton(tostring(option.clearText or "Bỏ chọn"), 0.5, 4, false, function()
+	footerButton(tostring(option.clearText or "Clear"), 0.5, 4, false, function()
 		if not disabled then option:ClearSelection() end
 	end)
 
-	--kích thước popup
 	local function searchVisible()
 		if option.search == true then return true end
 		if option.search == false then return false end
@@ -5165,11 +4917,11 @@ local function createList(option, parent, holder)
 		content.Position = UDim2.new(0, 0, 0, hh + sh)
 		content.Size = UDim2.new(1, 0, 0, lh)
 		emptyLabel.Visible = n == 0
-		emptyLabel.Text = tostring(#option.entries == 0 and (option.emptyListText or "Danh sách trống") or (option.emptyText or "Không có kết quả"))
+		emptyLabel.Text = tostring(#option.entries == 0 and (option.emptyListText or "List is empty") or (option.emptyText or "No results"))
 		emptyLabel.Position = UDim2.new(0, 0, 0, hh + sh)
 		footer.Position = UDim2.new(0, 0, 0, hh + sh + lh)
 		wrapper.Size = UDim2.new(0, wrapper.Size.X.Offset, 0, hh + sh + lh + fh)
-		content.CanvasSize = UDim2.new(0, 0, 0, total + 10) --= các dòng + khoảng cách + UIPadding, đơn vị gốc nên không lệch khi UIScale ~= 1
+		content.CanvasSize = UDim2.new(0, 0, 0, total + 10)
 		updateFades()
 		if option.open then
 			local x, y = popupPosition(main, wrapper.Size.X.Offset, hh + sh + lh + fh, 0)
@@ -5180,13 +4932,12 @@ local function createList(option, parent, holder)
 		if built then resizePopup() end
 	end)
 
-	--============ các dòng ============
 	local function paintItem(item, instant)
 		local e = item.entry
 		local selected = option.selected[e.key] == true
 		local dim = e.disabled and 0.55 or 0
 		local lit = (item.hover or item.cursor) and not e.disabled
-		local solid = selected and not multi --chọn một: dòng đặc màu nhấn, chữ đảo màu
+		local solid = selected and not multi
 		local function set(obj, props)
 			if instant then
 				for k, v in pairs(props) do obj[k] = v end
@@ -5271,7 +5022,6 @@ local function createList(option, parent, holder)
 		end
 		btn.Visible = matches(e, string.lower(searchBox.Text))
 
-		--lớp rê chuột + lớp "đã chọn" (màu nhấn chuyển sắc)
 		item.hl = library:Create("Frame", {
 			Name = "Hover",
 			Size = UDim2.new(1, 0, 1, 0),
@@ -5341,7 +5091,6 @@ local function createList(option, parent, holder)
 		end
 
 		if multi then
-			--vòng tròn tích: rỗng khi chưa chọn, đặc màu nhấn + dấu ✓ khi chọn
 			item.box = library:Create("Frame", {
 				AnchorPoint = Vector2.new(1, 0.5),
 				Position = UDim2.new(1, -12, 0.5, 0),
@@ -5355,7 +5104,6 @@ local function createList(option, parent, holder)
 			item.tick = glyph(item.box, {"lucide:check"}, "check", 12, theme.OnAccent)
 			item.tick.fade(1)
 		else
-			--chọn một: chỉ có dấu ✓ đảo màu ở cuối dòng đặc
 			item.mark = library:Create("Frame", {
 				AnchorPoint = Vector2.new(1, 0.5),
 				Position = UDim2.new(1, -12, 0.5, 0),
@@ -5407,7 +5155,7 @@ local function createList(option, parent, holder)
 		local limit = BUILD_NOW
 		for i, e in ipairs(list) do
 			if option.selected[e.key] then
-				limit = math.max(limit, i + 12) --luôn dựng sẵn tới mục đang chọn
+				limit = math.max(limit, i + 12)
 				break
 			end
 		end
@@ -5543,7 +5291,6 @@ local function createList(option, parent, holder)
 		end
 	end
 
-	--các dòng đầu nổi lên + hiện dần theo thứ tự khi mở popup
 	local function playEntrance()
 		local list = visibleSorted()
 		for i = 1, math.min(#list, 10) do
@@ -5574,7 +5321,6 @@ local function createList(option, parent, holder)
 		resizePopup()
 		local w = main.AbsoluteSize.X / library.uiScale
 		wrapper.Size = UDim2.new(0, w, 0, wrapper.Size.Y.Offset)
-		--cuộn tới mục đang chọn (tính theo thứ tự đã sắp xếp)
 		local y, target = 0, nil
 		for _, e in ipairs(sortedEntries()) do
 			if option.selected[e.key] and not target then target = y end
@@ -5685,7 +5431,7 @@ local function createList(option, parent, holder)
 			end
 		end,
 		search = function()
-			searchBox.PlaceholderText = tostring(option.searchPlaceholder or "Tìm kiếm...")
+			searchBox.PlaceholderText = tostring(option.searchPlaceholder or "Search...")
 		end,
 		selection = function()
 			refreshField()
@@ -5736,22 +5482,15 @@ local function createList(option, parent, holder)
 	return option
 end
 
---[[ ============================================================================
-	BOX & COLOR v5  (AddBox / AddColor viết lại)
-	Cùng cách làm với Slider / List: dữ liệu + API nằm ở option (dùng được cả TRƯỚC lẫn SAU library:Init()),
-	giao diện chỉ đăng ký option._ui để nhận cập nhật. Callback / listener lỗi chỉ in cảnh báo, không làm hỏng UI.
-============================================================================ ]]
-
 local DANGER = Color3.fromRGB(255, 96, 96)
 local SUCCESS = Color3.fromRGB(78, 222, 140)
 
---Chuỗi (có hỗ trợ UTF-8 khi môi trường có thư viện utf8)
 local function ulen(s)
 	if utf8 and utf8.len then return utf8.len(s) or #s end
 	return #s
 end
 
-local function usub(s, n) --giữ n ký tự đầu
+local function usub(s, n)
 	if ulen(s) <= n then return s end
 	if utf8 and utf8.offset then
 		local pos = utf8.offset(s, n + 1)
@@ -5775,7 +5514,6 @@ local function measureText(text, size, font)
 	return textService:GetTextSize(text, size, font or Enum.Font.GothamMedium, Vector2.new(9e9, 9e9)).X
 end
 
---Clipboard của executor (setclipboard / getclipboard ...). Không có thì trả về false / nil.
 local function clipboardSet(text)
 	local fn = setclipboard or toclipboard or set_clipboard or (Clipboard and Clipboard.set)
 	if typeof(fn) ~= "function" then return false end
@@ -5800,7 +5538,6 @@ local function labelOf(option, key, default)
 	return default
 end
 
---Màu
 local function rgb8(c)
 	return math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5)
 end
@@ -5811,7 +5548,6 @@ local function sameColor(a, b)
 	return r1 == r2 and g1 == g2 and b1 == b2
 end
 
---"RRGGBB" (+ "AA" khi a < 1)
 local function hexOf(c, a)
 	local r, g, b = rgb8(c)
 	local s = string.format("%02X%02X%02X", r, g, b)
@@ -5821,7 +5557,6 @@ local function hexOf(c, a)
 	return s
 end
 
---"#RGB", "#RGBA", "#RRGGBB", "#RRGGBBAA", "0xRRGGBB" -> Color3, alpha (hoặc nil)
 local function parseHex(text)
 	text = tostring(text or "")
 	text = string.gsub(text, "[%s#]", "")
@@ -5845,7 +5580,6 @@ local function parseHex(text)
 	return Color3.fromRGB(r, g, b), a
 end
 
---Color3 | {r, g, b} (0-1 hoặc 0-255) | {R=, G=, B=} | "#hex" | BrickColor -> Color3 (+ alpha nếu là hex 8 số)
 local function toColor3(v, fallback)
 	local t = typeof(v)
 	if t == "Color3" then return v end
@@ -5867,8 +5601,6 @@ local function toColor3(v, fallback)
 	return fallback
 end
 
---Nền caro (cho kênh alpha). Chỉ vẽ các ô tối trên nền sáng.
---skip = "ends" (thanh bo tròn hai đầu: bỏ cột ngoài cùng) | "corners" (bỏ ô ở 4 góc) | nil
 local function checker(parent, w, h, cell, radius, skip)
 	local base = library:Create("Frame", {
 		Name = "Checker",
@@ -5900,23 +5632,6 @@ local function checker(parent, w, h, cell, radius, skip)
 	return base
 end
 
---============================== BOX: DỮ LIỆU + API ==============================
---AddBox({
---  text (nhãn nhỏ phía trên, để trống = không nhãn), icon, value, default, placeholder, flag, callback(value, enter), tooltip,
---  description (dòng mô tả mờ phía dưới),
---  multiline = true (nhiều dòng, tự cao ra: lines / minLines / maxLines),
---  password = true (che chữ, có nút hiện / ẩn; maskChar),
---  numeric = true | "int" (chỉ nhận số; min, max, step, decimals, snap; mũi tên Lên / Xuống / lăn chuột / nút - +; buttons = false để ẩn nút),
---  maxLength, counter = false, filter = "%d" | "[%w_]" | function(text) -> text, transform = function(text) -> text,
---  case = "lower" | "upper", trim = true,
---  prefix, suffix (chữ cố định bên trái / phải ô nhập),
---  required, requiredText, minLength, pattern ("^%d+$"), validate = function(value) -> true | false, "lỗi" | "lỗi", errorText,
---  live = true (gọi callback khi đang gõ; liveDelay), clearOnSubmit, selectOnFocus, clearOnFocus,
---  clearable (nút xoá, mặc định true), copyable (nút sao chép), pasteable (nút dán, cần getclipboard),
---  suggestions = {"a", "b"} | function(text) -> list (gợi ý khi gõ; suggestMax, suggestOnEmpty),
---  readonly, disabled, visible, labels = {...}
---})
---callback(value, enter): value là chuỗi (numeric: số); enter = true khi bấm Enter.
 local function numberText(option, n)
 	if n == nil then return "" end
 	local d = option._dec
@@ -5940,7 +5655,7 @@ local function boxMeta(option)
 		option._dec, option._decFixed = math.max(0, math.floor(tonumber(option.decimals))), true
 	elseif tonumber(option.step) and tonumber(option.step) > 0 then
 		local d = decimalsOf(tonumber(option.step))
-		option._dec = d > 0 and d or nil --bước nguyên: cho phép số lẻ tự do
+		option._dec = d > 0 and d or nil
 	else
 		option._dec = nil
 	end
@@ -5963,11 +5678,10 @@ local function boxParseNumber(option, v)
 	if tonumber(option.min) then n = math.max(tonumber(option.min), n) end
 	if tonumber(option.max) then n = math.min(tonumber(option.max), n) end
 	if option._dec then n = tonumber(string.format("%." .. option._dec .. "f", n)) or n end
-	if n == 0 then n = 0 end --tránh -0
+	if n == 0 then n = 0 end
 	return n
 end
 
---Làm sạch chuỗi: dòng mới, hoa / thường, transform, filter, maxLength (không trim - trim chỉ khi chốt giá trị)
 local function boxCleanText(option, s)
 	s = tostring(s == nil and "" or s)
 	if option.multiline ~= true then
@@ -5998,7 +5712,6 @@ local function boxCleanText(option, s)
 	return s
 end
 
---Khi đang gõ ở chế độ số: chỉ giữ chữ số, một dấu thập phân, dấu âm ở đầu
 local function boxTypingNumeric(option, s)
 	s = tostring(s == nil and "" or s)
 	s = string.gsub(s, "[^%d%.,%-%+]", "")
@@ -6015,19 +5728,18 @@ local function boxTypingNumeric(option, s)
 	return sign .. s
 end
 
---Kiểm tra hợp lệ: trả về true | false, thông báo
 local function boxValidate(option, value, text)
 	local empty = text == nil or text == ""
 	if empty then
 		if option.required then
-			return false, tostring(option.requiredText or "Bắt buộc nhập")
+			return false, tostring(option.requiredText or "Required")
 		end
 		return true
 	end
 	local len = ulen(text)
 	local minLen = tonumber(option.minLength)
 	if minLen and len < minLen then
-		return false, tostring(option.minLengthText or ("Tối thiểu " .. math.floor(minLen) .. " ký tự"))
+		return false, tostring(option.minLengthText or ("Minimum " .. math.floor(minLen) .. " characters"))
 	end
 	local p = option.pattern
 	if type(p) == "string" and p ~= "" then
@@ -6035,19 +5747,19 @@ local function boxValidate(option, value, text)
 		if string.sub(p, -1) ~= "$" then p = p .. "$" end
 		local ok, found = pcall(string.find, text, p)
 		if not (ok and found) then
-			return false, tostring(option.errorText or "Không hợp lệ")
+			return false, tostring(option.errorText or "Invalid")
 		end
 	end
 	if typeof(option.validate) == "function" then
 		local ok, r1, r2 = pcall(option.validate, value)
 		if ok then
 			if r1 == false then
-				return false, tostring(r2 or option.errorText or "Không hợp lệ")
+				return false, tostring(r2 or option.errorText or "Invalid")
 			elseif type(r1) == "string" then
 				return false, r1
 			end
 		else
-			warn("[Tora UI] validate lỗi: " .. tostring(r1))
+			warn("[Tora UI] validate error: " .. tostring(r1))
 		end
 	end
 	return true
@@ -6079,7 +5791,6 @@ local function boxInit(option)
 	option._initial = option.value
 end
 
---chốt giá trị: user = người dùng chốt (blur / Enter / nút) -> luôn gọi callback; typing = đang gõ (không ghi đè ô nhập)
 local function boxCommit(option, raw, enter, silent, user, typing)
 	if option.destroyed then return false end
 	local ui = option._ui
@@ -6088,11 +5799,11 @@ local function boxCommit(option, raw, enter, silent, user, typing)
 		local t = trimStr(tostring(raw == nil and "" or raw))
 		if t == "" then
 			if option.required then
-				option._invalid, option._msg = true, tostring(option.requiredText or "Bắt buộc nhập")
+				option._invalid, option._msg = true, tostring(option.requiredText or "Required")
 				if ui then ui.error() end
 				return false
 			end
-			option._invalid, option._msg = false, nil --bỏ trống: trả về giá trị cũ
+			option._invalid, option._msg = false, nil
 			if ui then ui.error(); ui.value(not typing) end
 			return false
 		end
@@ -6299,8 +6010,6 @@ local function boxApi(option)
 	end})
 end
 
---============================== BOX: GIAO DIỆN ==============================
---Phím cho ô đang focus (Lên / Xuống / Tab / Esc): một kết nối dùng chung
 local boxKeys = {}
 local function ensureBoxKeys()
 	if boxKeys.hooked then return end
@@ -6313,13 +6022,6 @@ local function ensureBoxKeys()
 	end)
 end
 
---[[ GIAO DIỆN MỚI "KÍNH LÕM" (Recessed Glass)
-	- Nhãn nằm NGOÀI ô: chấm nhấn + chữ, bộ đếm bên phải.
-	- Ô nhập là một "giếng kính" lõm: nền sáng dần xuống đáy, bóng đổ phía trên, viền sáng ở mép dưới.
-	- Focus: viền chuyển sang màu nhấn có một vệt sáng chạy quanh, ánh sáng dâng lên từ đáy ô.
-	- Lỗi: viền + ánh sáng đáy chuyển đỏ. Có maxLength: thanh đo ký tự mảnh nằm sát đáy ô (xanh -> vàng -> đỏ).
-	- Tiền tố / hậu tố là thẻ nhỏ bo tròn; nút phụ là chip tròn; + / - gộp thành viên thuốc (stepper).
-	Toàn bộ logic (callback, validate, numeric, gợi ý, API) giữ nguyên, chỉ thay lớp hiển thị. ]]
 local function createBox(option, parent)
 	local disabled = option.disabled == true or option.Disabled == true
 	option.disabled = disabled
@@ -6333,11 +6035,11 @@ local function createBox(option, parent)
 	local hoverV, focusV, disV, errV, msgV = 0, 0, 0, 0, 0
 	local focused, busy, touched = false, false, false
 	local masked = option.password == true
-	local WELL = library._pick(40, 34, 32) --chiều cao ô nhập một dòng
-	local CHIP = library._pick(26, 24, 22) --đường kính nút tròn bên phải
+	local WELL = library._pick(40, 34, 32)
+	local CHIP = library._pick(26, 24, 22)
 	local ICON_CHIP = library._pick(26, 24, 22)
 	local LBL_H = 13
-	local TOP = 5 --khoảng thở phía trên nhãn (tách khỏi ô nằm trên)
+	local TOP = 5
 	local RAD = 11
 	local AMBER = Color3.fromRGB(255, 196, 86)
 	local msgH, H, capH = 0, WELL, 0
@@ -6372,7 +6074,6 @@ local function createBox(option, parent)
 	})
 	option.Instance = root
 
-	--============ hàng nhãn (nằm ngoài ô nhập) ============
 	local labelRow = library:Create("Frame", {
 		Name = "Label",
 		Position = UDim2.new(0, 0, 0, TOP),
@@ -6417,7 +6118,6 @@ local function createBox(option, parent)
 		Parent = labelRow
 	})
 
-	--============ giếng kính ============
 	local main = library:Create("TextButton", {
 		Name = "Field",
 		Size = UDim2.new(1, 0, 0, WELL),
@@ -6438,7 +6138,6 @@ local function createBox(option, parent)
 	corner(fill, RAD)
 	local fillG = library:Create("UIGradient", {Rotation = 90, Transparency = seq(0.5, 0), Parent = fill})
 
-	--ánh sáng dâng lên từ đáy ô (focus / lỗi)
 	local glow = library:Create("Frame", {
 		Name = "Glow",
 		AnchorPoint = Vector2.new(0, 1),
@@ -6450,7 +6149,6 @@ local function createBox(option, parent)
 	corner(glow, RAD)
 	local glowG = library:Create("UIGradient", {Rotation = 90, Transparency = seq(1, 1), Parent = glow})
 
-	--bóng đổ phía trên: tạo cảm giác ô bị lõm xuống
 	local shade = library:Create("Frame", {
 		Name = "Shade",
 		Size = UDim2.new(1, 0, 0, 14),
@@ -6460,7 +6158,6 @@ local function createBox(option, parent)
 	corner(shade, RAD)
 	library:Create("UIGradient", {Rotation = 90, Transparency = seq(0.45, 1), Parent = shade})
 
-	--thanh đo ký tự (maxLength)
 	local meterTrack = library:Create("Frame", {
 		Name = "Meter",
 		Position = UDim2.new(0, 14, 1, -5),
@@ -6478,7 +6175,6 @@ local function createBox(option, parent)
 	})
 	corner(meterFill, 1)
 
-	--chip icon bên trái
 	local iconChip = library:Create("Frame", {
 		Name = "IconChip",
 		AnchorPoint = Vector2.new(0, 0.5),
@@ -6498,7 +6194,6 @@ local function createBox(option, parent)
 	end
 	buildIcon()
 
-	--thẻ tiền tố / hậu tố
 	local function makeTag(anchorX)
 		local tag = library:Create("Frame", {
 			AnchorPoint = Vector2.new(anchorX, 0.5),
@@ -6543,7 +6238,6 @@ local function createBox(option, parent)
 	})
 	option.TextBox = inputvalue
 
-	--lớp chữ che (mật khẩu): ô thật để trong suốt, dùng font đơn cách để con trỏ khớp với chấm
 	local overlay = library:Create("TextLabel", {
 		Name = "Mask",
 		BackgroundTransparency = 1,
@@ -6557,7 +6251,6 @@ local function createBox(option, parent)
 		Parent = main
 	})
 
-	--viên thuốc + / - cho ô số
 	local capsule = library:Create("Frame", {
 		Name = "Stepper",
 		AnchorPoint = Vector2.new(1, 0.5),
@@ -6578,7 +6271,6 @@ local function createBox(option, parent)
 		Parent = capsule
 	})
 
-	--dòng mô tả / lỗi bên dưới (có chấm trạng thái)
 	local msgDot = library:Create("Frame", {
 		Name = "MessageDot",
 		Size = UDim2.new(0, 4, 0, 4),
@@ -6600,7 +6292,6 @@ local function createBox(option, parent)
 		Parent = root
 	})
 
-	--============ nút hành động bên phải ô nhập ============
 	paintActs = function()
 		for _, c in next, acts do
 			local col = c.tint or (c.hover and theme.Text or theme.SubText)
@@ -6723,7 +6414,6 @@ local function createBox(option, parent)
 		paintActs()
 	end
 
-	--============ bố cục ============
 	applyHeight = function()
 		main.Position = UDim2.new(0, 0, 0, capH)
 		main.Size = UDim2.new(1, 0, 0, H)
@@ -6750,7 +6440,6 @@ local function createBox(option, parent)
 		end
 		local centerY = valueY + 9
 
-		--bên phải (từ phải sang trái): viên thuốc + / -, rồi xoá, hiện / ẩn, sao chép, dán
 		local kinds = {}
 		if option.clearable ~= false and inputvalue.Text ~= "" and not option.numeric and not option.readonly and not disabled then
 			kinds[#kinds + 1] = "clear"
@@ -6784,7 +6473,6 @@ local function createBox(option, parent)
 		end
 		local rightW = (stepper or #kinds > 0) and (x + 1) or 12
 
-		--icon + tiền tố / hậu tố
 		local lead = icon and (6 + ICON_CHIP + 8) or 12
 		iconChip.Visible = icon ~= nil
 		iconChip.Position = UDim2.new(0, 6, 0, centerY)
@@ -6803,7 +6491,6 @@ local function createBox(option, parent)
 		inputvalue.Size = UDim2.new(1, -(ix + sufW + rightW), 0, areaH)
 		overlay.Position, overlay.Size = inputvalue.Position, inputvalue.Size
 
-		--nhãn + bộ đếm
 		labelRow.Visible = hasCap
 		caption.Text = option.text
 		local ml = tonumber(option.maxLength)
@@ -6876,7 +6563,6 @@ local function createBox(option, parent)
 		end
 	end
 
-	--============ vẽ ============
 	paint = function()
 		local dis = disV
 		local f = c01(focusV)
@@ -6887,12 +6573,10 @@ local function createBox(option, parent)
 		local acc = theme.Accent
 		local keep = 1 - 0.6 * dis
 
-		--nền giếng: sáng dần về đáy, pha nhẹ màu nhấn khi focus / đỏ khi lỗi
 		fill.BackgroundColor3 = Color3.new(1, 1, 1):Lerp(acc, f * 0.3):Lerp(DANGER, e * 0.3)
 		fill.BackgroundTransparency = fade(c01(mix(mix(0.91, 0.88, hv), 0.9, f)), dis)
 		fillG.Transparency = seq(c01(mix(0.55, 0.45, f)), 0)
 
-		--viền: mép dưới sáng hơn mép trên; focus: màu nhấn + vệt sáng chạy quanh
 		ring.Color = Color3.new(1, 1, 1):Lerp(acc, f):Lerp(DANGER, e)
 		ring.Transparency = fade(0, dis)
 		local tTop, tBot = mix(0.9, 0.8, hv), mix(0.62, 0.42, hv)
@@ -6903,11 +6587,9 @@ local function createBox(option, parent)
 			mix(tBot, 0.03, lit)
 		)
 
-		--ánh sáng đáy
 		glow.BackgroundColor3 = acc:Lerp(DANGER, e)
 		glowG.Transparency = seq(1, c01(1 - (1 - mix(1, 0.86, lit)) * keep))
 
-		--nhãn / chấm / chip
 		caption.TextColor3 = theme.SubText:Lerp(theme.Text, f):Lerp(DANGER, e * 0.85)
 		caption.TextTransparency = 0.55 * dis
 		dot.BackgroundColor3 = theme.Muted:Lerp(acc, f):Lerp(DANGER, e)
@@ -6961,7 +6643,6 @@ local function createBox(option, parent)
 		pcall(function() inputvalue.Interactable = not disabled end)
 	end
 
-	--============ gợi ý (autocomplete) ============
 	local sg = {opt = {}, rows = {}, shown = {}, cursor = nil, picked = false, h = 40}
 
 	local function paintRows()
@@ -7157,7 +6838,6 @@ local function createBox(option, parent)
 		paintRows()
 	end
 
-	--============ số: bước tăng / giảm ============
 	stepBy = function(dir)
 		if disabled or option.readonly or not option.numeric or option.destroyed then return end
 		local mult = (inputService:IsKeyDown(Enum.KeyCode.LeftShift) or inputService:IsKeyDown(Enum.KeyCode.RightShift)) and 10 or 1
@@ -7182,7 +6862,6 @@ local function createBox(option, parent)
 		end
 	end
 
-	--============ ô nhập ============
 	local function setInputText(t)
 		if inputvalue.Text == t then return end
 		busy = true
@@ -7280,7 +6959,7 @@ local function createBox(option, parent)
 		end
 		ensureBoxKeys()
 		boxKeys.active = onKey
-		if option.numeric and not TOUCH then lockScroll(parent, true) end --lăn chuột để tăng / giảm, không cuộn window
+		if option.numeric and not TOUCH then lockScroll(parent, true) end
 		refreshCounter()
 		fireEvent(option, "focus")
 		updateSuggest()
@@ -7413,23 +7092,13 @@ local function createBox(option, parent)
 	paint()
 end
 
---============================== COLOR: DỮ LIỆU + API ==============================
---AddColor({
---  text, icon, color (Color3 | {r, g, b} | "#RRGGBB" | "#RRGGBBAA"), default (màu cho nút Reset), flag, callback(color [, alpha]), tooltip,
---  alpha = true | số 0..1 (bật kênh trong suốt; callback nhận thêm alpha; flag "<flag>_alpha"), transparency (kiểu 0 = đặc),
---  live = false (chỉ áp dụng khi bấm Apply; mặc định áp dụng ngay khi kéo),
---  palette = {Color3, "#hex", ...} | false (bảng màu có sẵn), mode = "HEX" | "RGB" | "HSV" (tab nhập mặc định),
---  rainbow = true (bật cầu vồng ngay), rainbowSpeed (giây / vòng, mặc định 5), rainbowRate (lần cập nhật / giây, mặc định 30),
---  showHex = true (hiện mã hex cạnh ô màu), disabled, visible, labels = {...}
---})
---Màu gần đây dùng chung cho mọi bảng chọn màu; Undo nhớ 30 bước.
 local COLOR_PRESETS = {
 	"#FF4D4D", "#FF8A3D", "#FFC83D", "#C6E04A", "#4ADE80", "#2DD4BF", "#38BDF8", "#6366F1", "#A855F7", "#F472B6",
 	"#FFFFFF", "#D4D4D8", "#A1A1AA", "#71717A", "#3F3F46", "#18181B", "#000000", "#991B1B", "#166534", "#1D4ED8",
 }
 
 local recentColors = {}
-local colorPopups = {} --các bảng chọn màu đang tồn tại (để làm mới hàng "gần đây")
+local colorPopups = {}
 local rainbowActive, rainbowHub = {}, {}
 
 local function pushRecent(c)
@@ -7455,7 +7124,6 @@ local function colorPush(option, snap)
 	if #hist > 30 then table.remove(hist, 1) end
 end
 
---hsv = {h, s, v} (gợi ý, giữ nguyên hue khi màu xám); source: "popup" | "api" | "rainbow" | "undo"
 local function colorCommit(option, color, alpha, hsv, silent, source)
 	if option.destroyed then return false end
 	if not option.alphaEnabled then alpha = 1 end
@@ -7549,10 +7217,9 @@ local function colorApi(option)
 		colorCommit(self, col, a or self.alpha, nil, silent, "api")
 	end
 	function option:GetColor() return self.color end
-	function option:SetValue(c, silent) self:SetColor(c, silent) end --cùng tên với các control khác
+	function option:SetValue(c, silent) self:SetColor(c, silent) end
 	function option:GetValue() return self.color, self.alpha end
 	function option:GetDefault() return self._defaultColor or self._initialColor, self._defaultAlpha or self._initialAlpha end
-	--chuỗi "#RRGGBB[AA]" để lưu config bằng JSON; nạp lại bằng SetColor / SetHex
 	function option:Serialize()
 		return "#" .. hexOf(self.color, self.alphaEnabled and self.alpha or nil)
 	end
@@ -7568,7 +7235,7 @@ local function colorApi(option)
 		if self.destroyed then return end
 		h, s, v = tonumber(h), tonumber(s), tonumber(v)
 		if not (h and s and v) then return end
-		if h > 1 then h = h / 360 end --cho phép nhập độ (0..360)
+		if h > 1 then h = h / 360 end
 		h = math.min(c01(h), 0.9999)
 		s, v = c01(s), c01(v)
 		if self.rainbow then self:SetRainbow(false, nil, true) end
@@ -7585,7 +7252,7 @@ local function colorApi(option)
 		local c, a = parseHex(text)
 		if not c or self.destroyed then return false end
 		if self.rainbow then self:SetRainbow(false, nil, true) end
-		colorCommit(self, c, (a and self.alphaEnabled) and a or self.alpha, nil, silent, "api") --màu + alpha trong một lần
+		colorCommit(self, c, (a and self.alphaEnabled) and a or self.alpha, nil, silent, "api")
 		return true
 	end
 	function option:GetHex(withHash, withAlpha)
@@ -7624,8 +7291,6 @@ local function colorApi(option)
 		if self._ui then self._ui.update("api") end
 	end
 
-	--cầu vồng: hue chạy theo thời gian, S / V giữ nguyên (kéo S / V / alpha vẫn chỉnh được).
-	--Tắt cầu vồng thì trả về màu trước đó (restore = false hoặc option.rainbowRestore = false để giữ màu hiện tại).
 	function option:SetRainbow(state, speed, noRestore)
 		if self.destroyed then return end
 		if tonumber(speed) then self.rainbowSpeed = math.max(0.2, tonumber(speed)) end
@@ -7654,7 +7319,7 @@ local function colorApi(option)
 		if tonumber(seconds) then
 			local old = math.max(0.2, tonumber(self.rainbowSpeed) or 5)
 			local new = math.max(0.2, tonumber(seconds))
-			if self.rainbow then --giữ nguyên hue hiện tại khi đổi tốc độ
+			if self.rainbow then
 				self._rbPhase = self._h - os.clock() / new
 			end
 			self.rainbowSpeed = new
@@ -7749,14 +7414,6 @@ local function colorApi(option)
 	end})
 end
 
---============================== COLOR: BẢNG CHỌN MÀU ==============================
---[[ GIAO DIỆN MỚI "COLOR STUDIO"
-	- Đầu bảng: dải xem trước lớn (bấm để sao chép mã), có nút tròn "Was" để quay về màu lúc mở bảng.
-	- Cả tấm bảng được nhuộm nhẹ bởi màu đang chọn (bloom), vùng SV có con trỏ dạng kính ngắm.
-	- Thanh Hue / Alpha nằm DỌC bên phải vùng SV, núm kéo hình viên thuốc.
-	- Chế độ HEX / RGB / HSV là tab chữ có gạch chân trượt; ô nhập là viên thuốc có thẻ kênh màu (R G B...).
-	- Bảng màu có sẵn + màu gần đây là các chấm tròn; hàng nút dưới cùng là nút "ma" (không viền).
-	Logic (undo, live / apply, rainbow, recent, palette, API) giữ nguyên. ]]
 local function createColorPopup(option, rowUi)
 	local W = WIDTH
 	local PADX = 12
@@ -7769,9 +7426,9 @@ local function createColorPopup(option, rowUi)
 	local fieldH = library._pick(32, 28, 28)
 	local btnH = library._pick(32, 28, 28)
 	local tabH = library._pick(28, 22, 22)
-	local barW = library._pick(18, 14, 14) --bề rộng thanh Hue / Alpha dọc
+	local barW = library._pick(18, 14, 14)
 	local barGap = 10
-	local K = library._pick(20, 16, 16) --đường kính con trỏ SV
+	local K = library._pick(20, 16, 16)
 	local HERO_H = library._pick(50, 46, 44)
 	local hasAlpha = option.alphaEnabled
 	local totalH = 300
@@ -7790,7 +7447,6 @@ local function createColorPopup(option, rowUi)
 	end
 	local WHITE = Color3.new(1, 1, 1)
 
-	--============ nền nhuộm màu (bloom) ============
 	local bloom = library:Create("Frame", {
 		Name = "Bloom",
 		Size = UDim2.new(1, 0, 0, 190),
@@ -7800,7 +7456,6 @@ local function createColorPopup(option, rowUi)
 	corner(bloom, 10)
 	library:Create("UIGradient", {Rotation = 90, Transparency = seq(0.8, 1), Parent = bloom})
 
-	--============ dải xem trước (hero) ============
 	local hero = library:Create("TextButton", {
 		Name = "Hero",
 		Position = UDim2.new(0, PADX, 0, PADX),
@@ -7817,7 +7472,6 @@ local function createColorPopup(option, rowUi)
 			Parent = hero
 		})
 		corner(heroBase, 12)
-		--nền caro: bỏ các ô nằm trong 4 góc bo (Roblox không cắt ô con theo UICorner)
 		local cell = 8
 		for r = 0, math.ceil(HERO_H / cell) - 1 do
 			for c = 0, math.ceil(IW / cell) - 1 do
@@ -7892,7 +7546,6 @@ local function createColorPopup(option, rowUi)
 		Parent = hero
 	})
 
-	--nút tròn "Was": màu lúc mở bảng, bấm để quay về
 	local wasBtn = library:Create("TextButton", {
 		Name = "Was",
 		AnchorPoint = Vector2.new(1, 0),
@@ -7914,7 +7567,6 @@ local function createColorPopup(option, rowUi)
 		Parent = hero
 	})
 
-	--============ vùng chọn saturation / value ============
 	local svH = library._pick(120, 104, 100)
 	local SVW = IW - (barW + barGap) * (hasAlpha and 2 or 1)
 	local sv = library:Create("Frame", {
@@ -7941,7 +7593,6 @@ local function createColorPopup(option, rowUi)
 	library:Create("UIGradient", {Transparency = seq(1, 0), Rotation = 90, Parent = black})
 	stroke(sv, WHITE, 1, 0.88)
 
-	--con trỏ dạng kính ngắm: vòng ngoài tối + vòng trắng + chấm giữa; kéo thì phóng to và đổ màu
 	local svDark = library:Create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(cur.s, 0, 1 - cur.v, 0),
@@ -7978,7 +7629,6 @@ local function createColorPopup(option, rowUi)
 		svDot.BackgroundTransparency = t
 	end, 26, 0.8)
 
-	--============ thanh hue (dọc) ============
 	local function pillKnob(track)
 		local k = library:Create("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
@@ -7988,7 +7638,7 @@ local function createColorPopup(option, rowUi)
 		})
 		round(k)
 		stroke(k, WHITE, 2, 0)
-		stroke(k, Color3.new(0, 0, 0), 1, 1) --giữ chỗ để đồng bộ độ dày khi thay đổi theme
+		stroke(k, Color3.new(0, 0, 0), 1, 1)
 		return k
 	end
 	local hue = library:Create("Frame", {
@@ -8007,7 +7657,6 @@ local function createColorPopup(option, rowUi)
 	hueKnob.Position = UDim2.new(0.5, 0, cur.h, 0)
 	hueKnob.BackgroundColor3 = Color3.fromHSV(cur.h, 1, 1)
 
-	--============ thanh alpha (dọc, nền caro) ============
 	local alphaBase, alphaFill, alphaKnob
 	if hasAlpha then
 		alphaBase = library:Create("Frame", {
@@ -8025,7 +7674,7 @@ local function createColorPopup(option, rowUi)
 				if (r + c) % 2 == 0 then
 					local x, y = c * cell, r * cell
 					local cw, chh = math.min(cell, barW - x), math.min(cell, svH - y)
-					if y >= barW / 2 and y + chh <= svH - barW / 2 then --bỏ ô nằm ở hai đầu bo tròn
+					if y >= barW / 2 and y + chh <= svH - barW / 2 then
 						library:Create("Frame", {
 							Position = UDim2.new(0, x, 0, y),
 							Size = UDim2.new(0, cw, 0, chh),
@@ -8048,7 +7697,6 @@ local function createColorPopup(option, rowUi)
 		alphaKnob.BackgroundColor3 = Color3.fromHSV(cur.h, cur.s, cur.v)
 	end
 
-	--============ tab HEX / RGB / HSV (chữ + gạch chân trượt) ============
 	local tabs = library:Create("Frame", {
 		Size = UDim2.new(0, IW, 0, tabH),
 		BackgroundTransparency = 1,
@@ -8094,7 +7742,6 @@ local function createColorPopup(option, rowUi)
 		tabBtns[m] = b
 	end
 
-	--============ ô nhập (viên thuốc có thẻ kênh) ============
 	local fields = {}
 	local function makeField(letter, onCommit, badgeColor)
 		local holder = library:Create("Frame", {
@@ -8162,7 +7809,6 @@ local function createColorPopup(option, rowUi)
 		return tonumber((string.gsub(trimStr(text), "[%%°]", "")))
 	end
 
-	--chạy lại nhiều thứ nên khai báo trước
 	local refreshFields
 
 	local hexF = makeField("#", function(text)
@@ -8223,7 +7869,6 @@ local function createColorPopup(option, rowUi)
 		sF.set(tostring(math.floor(cur.s * 100 + 0.5)))
 		vF.set(tostring(math.floor(cur.v * 100 + 0.5)))
 		if aF then aF.set(tostring(math.floor(cur.a * 100 + 0.5))) end
-		--thẻ H / S / V đổi theo màu đang chọn
 		hF.badge.BackgroundColor3 = Color3.fromHSV(cur.h, 1, 1)
 		sF.badge.BackgroundColor3 = c:Lerp(WHITE, 0.45)
 		vF.badge.BackgroundColor3 = c:Lerp(Color3.new(0, 0, 0), 0.35):Lerp(WHITE, 0.25)
@@ -8265,10 +7910,9 @@ local function createColorPopup(option, rowUi)
 		refreshFields()
 	end
 
-	--============ bảng màu có sẵn + màu gần đây (chấm tròn) ============
 	local gap = library._pick(7, 6, 6)
 	local cols = library._pick(8, 10, 8)
-	local sw = math.floor((IW - (cols - 1) * gap) / cols) --chấm tự co giãn cho vừa đúng chiều rộng
+	local sw = math.floor((IW - (cols - 1) * gap) / cols)
 	local paletteBtns, recentBtns = {}, {}
 	local recentCaption = library:Create("TextLabel", {
 		Size = UDim2.new(0, IW, 0, 11),
@@ -8349,8 +7993,6 @@ local function createColorPopup(option, rowUi)
 		end
 	end
 
-	--============ hàng nút dưới cùng ============
-	--nút "ma": không viền, chỉ sáng nền khi rê / nhấn
 	local function ghostButton(text)
 		local hoverV, pressV = 0, 0
 		local ctl = {}
@@ -8424,7 +8066,6 @@ local function createColorPopup(option, rowUi)
 		if not option.disabled then option:SetRainbow(not option.rainbow) end
 	end)
 
-	--============ cập nhật ============
 	function popup.refresh()
 		local c = Color3.fromHSV(cur.h, cur.s, cur.v)
 		local pure = Color3.fromHSV(cur.h, 1, 1)
@@ -8442,7 +8083,6 @@ local function createColorPopup(option, rowUi)
 		bloom.BackgroundColor3 = c
 		heroFill.BackgroundColor3 = c
 		heroFill.BackgroundTransparency = hasAlpha and (1 - cur.a) or 0
-		--chữ trên dải xem trước đổi sáng / tối theo màu nền (có tính độ trong suốt)
 		local shown = hasAlpha and c:Lerp(Color3.fromRGB(22, 22, 22), 1 - cur.a) or c
 		local tcol = onColor(shown)
 		local r, g, b = rgb8(c)
@@ -8471,7 +8111,6 @@ local function createColorPopup(option, rowUi)
 		popup.refresh()
 	end
 
-	--============ bố cục (tính lại mỗi lần mở: màn hình nhỏ thì bỏ bớt bảng màu) ============
 	function popup.relayout()
 		local avail = screenSize().Y - 24
 		local palN = #paletteBtns
@@ -8562,12 +8201,10 @@ local function createColorPopup(option, rowUi)
 		popup.paintButtons()
 	end
 
-	--============ thao tác của người dùng ============
 	commitFromCur = function()
 		colorCommit(option, Color3.fromHSV(cur.h, cur.s, cur.v), cur.a, {cur.h, cur.s, cur.v}, false, "popup")
 	end
 
-	--kết thúc một thao tác: nhớ để Undo, thêm vào màu gần đây, báo OnRelease
 	finishUser = function(snap)
 		if option.color ~= snap.c or option.alpha ~= snap.a then
 			colorPush(option, snap)
@@ -8604,7 +8241,6 @@ local function createColorPopup(option, rowUi)
 		userSet(math.min(h, 0.9999), s, v, a)
 	end
 
-	--bấm dải xem trước: sao chép mã; bấm "Was": quay về màu lúc mở bảng
 	hero.Activated:Connect(function()
 		if option:Copy() then
 			copied = true
@@ -8619,7 +8255,6 @@ local function createColorPopup(option, rowUi)
 		if not option.disabled then applyColor(origin.c, hasAlpha and origin.a or nil) end
 	end)
 
-	--kéo SV / hue / alpha dùng chung bộ kéo của slider
 	local function svMove(input)
 		local x = c01((input.Position.X - sv.AbsolutePosition.X) / math.max(sv.AbsoluteSize.X, 1))
 		local y = c01((input.Position.Y - sv.AbsolutePosition.Y) / math.max(sv.AbsoluteSize.Y, 1))
@@ -8664,7 +8299,6 @@ local function createColorPopup(option, rowUi)
 		end)
 	end
 
-	--============ mở / đóng ============
 	local function repaintStatic()
 		paintTabs()
 		recentCaption.TextColor3 = theme.Muted
@@ -8745,7 +8379,6 @@ local function createColor(option, parent, holder)
 	corner(main, 10)
 	option.Instance = main
 
-	--vệt màu: khi rê / mở, cả dòng được nhuộm nhẹ bằng màu đang chọn (đậm dần về phía chip)
 	local wash = library:Create("Frame", {
 		Name = "Wash",
 		Size = UDim2.new(1, 0, 1, 0),
@@ -8779,7 +8412,6 @@ local function createColor(option, parent, holder)
 		Parent = main
 	})
 
-	--chip bên phải: viên thuốc chứa viên màu tròn (+ mã hex nếu showHex)
 	local chip = library:Create("Frame", {
 		Name = "Chip",
 		AnchorPoint = Vector2.new(1, 0.5),
@@ -8792,7 +8424,6 @@ local function createColor(option, parent, holder)
 	library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = chip})
 	local chipLine = stroke(chip, WHITE, 1, 0.88)
 
-	--vòng cầu vồng (chỉ hiện khi bật rainbow)
 	local rbRing = library:Create("Frame", {
 		Name = "RainbowRing",
 		AnchorPoint = Vector2.new(0, 0.5),
@@ -8835,7 +8466,6 @@ local function createColor(option, parent, holder)
 		label.Size = UDim2.new(1, -(14 + shift + CHIP_H + hexW + 18), 1, 0)
 	end
 
-	--viên màu tròn (có nền caro khi bật alpha) + lớp bóng kính
 	local function buildOrb()
 		if swatch then swatch:Destroy() end
 		local x = math.floor((CHIP_H - ORB) / 2)
@@ -8927,7 +8557,6 @@ local function createColor(option, parent, holder)
 	end)
 	attachTooltip(main, option)
 
-	--bảng chọn màu chỉ dựng khi mở lần đầu
 	local function ensurePopup()
 		if popup then return end
 		popup = createColorPopup(option, {
@@ -9012,36 +8641,14 @@ local function createColor(option, parent, holder)
 	paint()
 end
 
---Label + Notify nằm trong một hàm riêng: file đã gần chạm giới hạn 200 biến local của chunk chính.
 local labelKit = (function()
-	--[[ ============================================================================
-		LABEL v5  (AddLabel viết lại)
-		AddLabel("chữ") hoặc AddLabel({
-			text, title,                    --nội dung (title = dòng tiêu đề đậm phía trên)
-			style = "default" | "muted" | "header" | "title" | "info" | "success" | "warning" | "error"
-			      | "callout" | "card" | "code",
-			color = Color3,                 --màu chữ (kiểu thường) hoặc màu nhấn (callout / card / code)
-			icon = "lucide:info" | rbxassetid | false,   --callout có icon mặc định, icon = false để tắt
-			value = "v1.0", valueColor = Color3,         --nhãn nhỏ (badge) ở bên phải
-			size, font, align = "Left" | "Center" | "Right", upper,
-			rich = true,                    --RichText: <b>, <i>, <font color="#f55">...
-			wrap = false, maxLines = 2,     --không xuống dòng / giới hạn số dòng (cắt bằng "...")
-			copy = true | "chuỗi khác",     --bấm vào để chép vào clipboard (copiedText = chữ báo "Copied")
-			callback = fn, tooltip, visible
-		})
-		API (dùng được cả TRƯỚC lẫn SAU library:Init()): SetText(fmt, ...), SetTitle, SetValue, SetColor, SetStyle,
-		SetIcon, SetTooltip, SetRich, SetSize, SetFont, SetAlign, SetWrap, SetMaxLines, SetCopyable, SetCallback,
-		OnClick, Click, Flash, SetVisible, IsVisible, Update({...}), Destroy.  label.Text = "..." vẫn dùng được.
-		AddLabel gọi sau Init (window / folder đã dựng) sẽ hiện ngay.
-	============================================================================ ]]
 
-	--Màu / icon theo trạng thái: dùng chung cho AddLabel (style) và Notify (Type)
 	local STATUS = {
 		info = {Color3.fromRGB(90, 170, 255), {"lucide:info"}},
 		success = {library.themes.Emerald, {"lucide:circle-check", "lucide:check-circle"}},
 		warning = {Color3.fromRGB(255, 190, 70), {"lucide:triangle-alert", "lucide:alert-triangle"}},
 		error = {library.themes.Crimson, {"lucide:circle-x", "lucide:x-circle"}},
-		loading = {false, {"lucide:loader-circle", "lucide:loader-2", "lucide:loader"}}, --false = dùng màu accent
+		loading = {false, {"lucide:loader-circle", "lucide:loader-2", "lucide:loader"}},
 	}
 	local STATUS_ALIAS = {
 		danger = "error", err = "error", fail = "error", failed = "error", failure = "error",
@@ -9057,7 +8664,6 @@ local labelKit = (function()
 		return STATUS[key], key
 	end
 
-	--Bỏ thẻ RichText để đo / chép chữ thuần
 	local function stripRich(s)
 		s = string.gsub(s, "<br%s*/?>", "\n")
 		s = string.gsub(s, "<[^>]->", "")
@@ -9069,7 +8675,6 @@ local labelKit = (function()
 		return s
 	end
 
-	--Chiều cao đoạn chữ khi xuống dòng trong bề rộng width (không tin vào TextBounds vì nó chỉ có sau khi layout)
 	local function textHeight(text, size, font, width, rich, wrap)
 		if text == nil or text == "" then return 0 end
 		if rich then text = stripRich(text) end
@@ -9118,7 +8723,6 @@ local labelKit = (function()
 		return default
 	end
 
-	--Gỡ hàm khỏi danh sách refreshers (onTheme / motor) khi control bị huỷ, tránh rò bộ nhớ
 	local function offTheme(fn)
 		for i = #refreshers, 1, -1 do
 			if refreshers[i] == fn then
@@ -9128,7 +8732,6 @@ local labelKit = (function()
 		end
 	end
 
-	--Tên khoá viết hoa / đồng nghĩa -> tên chuẩn (chữ thường)
 	local LABEL_CAPS = {
 		Text = "text", Title = "title", Value = "value", Badge = "value", badge = "value",
 		ValueColor = "valueColor", Color = "color", Icon = "icon",
@@ -9212,7 +8815,7 @@ local labelKit = (function()
 			if color ~= nil then self.color = color end
 			return poke(self)
 		end
-		function option:SetIcon(icon) --SetIcon(nil) = icon mặc định của style, SetIcon(false) = không icon
+		function option:SetIcon(icon)
 			self.icon = icon
 			return poke(self)
 		end
@@ -9259,7 +8862,6 @@ local labelKit = (function()
 		function option:Show() return self:SetVisible(true) end
 		function option:Hide() return self:SetVisible(false) end
 		function option:Toggle() return self:SetVisible(self.visible == false) end
-		--vô hiệu hoá: mờ đi và không bấm được (Click() bằng code vẫn chạy, giống Button)
 		function option:SetDisabled(state)
 			self.disabled = state and true or false
 			return poke(self)
@@ -9318,6 +8920,7 @@ local labelKit = (function()
 		local baseText = theme.SubText
 		local flashColor
 		local paint, themeFn
+		local copyWidth = 26
 
 		local holder = library:Create("Frame", {
 			Name = "Label",
@@ -9337,11 +8940,10 @@ local labelKit = (function()
 			Active = false,
 			Parent = holder,
 		})
-		corner(surface, 8)
+		local surfCorner = corner(surface, 12)
 		local line = stroke(surface, theme.Fill, 1, 1)
 
-		--các phần tử tạo khi cần (ZIndex cố định để phần tạo sau không đè lên chữ)
-		local glow, bar, chip, chipText, chipStroke, headLine, pill, titleLabel
+		local tile, tag, tagDot, chip, chipText, chipDot, copyBtn, copyGlyph, copyLabel, pill, titleLabel
 
 		local textLabel = library:Create("TextLabel", {
 			Name = "Text",
@@ -9369,42 +8971,39 @@ local labelKit = (function()
 			end
 			return titleLabel
 		end
-		local function getGlow()
-			if not glow then
-				glow = library:Create("Frame", {
-					Name = "Glow",
-					Size = UDim2.new(1, 0, 1, 0),
+		local function getTile()
+			if not tile then
+				tile = library:Create("Frame", {
+					Name = "Tile",
 					BackgroundColor3 = theme.Fill,
-					BackgroundTransparency = 0,
-					ZIndex = 1,
-					Parent = surface,
-				})
-				corner(glow, 8)
-				library:Create("UIGradient", {
-					Transparency = NumberSequence.new({
-						NumberSequenceKeypoint.new(0, 0.86),
-						NumberSequenceKeypoint.new(0.6, 1),
-						NumberSequenceKeypoint.new(1, 1),
-					}),
-					Parent = glow,
-				})
-			end
-			return glow
-		end
-		local function getBar()
-			if not bar then
-				bar = library:Create("Frame", {
-					Name = "Bar",
-					AnchorPoint = Vector2.new(0, 0.5),
-					Position = UDim2.new(0, 8, 0.5, 0),
-					Size = UDim2.new(0, 3, 1, -16),
-					BackgroundColor3 = theme.Accent,
+					BackgroundTransparency = 0.83,
 					ZIndex = 2,
 					Parent = surface,
 				})
-				corner(bar, 2)
+				corner(tile, 100)
 			end
-			return bar
+			return tile
+		end
+		local function getTag()
+			if not tag then
+				tag = library:Create("Frame", {
+					Name = "Tag",
+					BackgroundColor3 = theme.Fill,
+					BackgroundTransparency = 0.91,
+					ZIndex = 2,
+					Parent = surface,
+				})
+				corner(tag, 100)
+				tagDot = library:Create("Frame", {
+					Name = "TagDot",
+					Size = UDim2.new(0, 6, 0, 6),
+					BackgroundColor3 = theme.Text,
+					ZIndex = 3,
+					Parent = surface,
+				})
+				corner(tagDot, 100)
+			end
+			return tag
 		end
 		local function getChip()
 			if not chip then
@@ -9416,8 +9015,18 @@ local labelKit = (function()
 					ZIndex = 3,
 					Parent = surface,
 				})
-				corner(chip, 6)
-				chipStroke = stroke(chip, theme.Fill, 1, 0.88)
+				corner(chip, 100)
+				chipDot = library:Create("Frame", {
+					Name = "Dot",
+					AnchorPoint = Vector2.new(0, 0.5),
+					Position = UDim2.new(0, 10, 0.5, 0),
+					Size = UDim2.new(0, 6, 0, 6),
+					BackgroundColor3 = theme.Text,
+					Visible = false,
+					ZIndex = 4,
+					Parent = chip,
+				})
+				corner(chipDot, 100)
 				chipText = library:Create("TextLabel", {
 					Size = UDim2.new(1, 0, 1, 0),
 					BackgroundTransparency = 1,
@@ -9430,19 +9039,35 @@ local labelKit = (function()
 			end
 			return chip
 		end
-		local function getRule()
-			if not headLine then
-				headLine = library:Create("Frame", {
-					Name = "Rule",
-					AnchorPoint = Vector2.new(0, 0.5),
+		local function getCopy()
+			if not copyBtn then
+				copyBtn = library:Create("Frame", {
+					Name = "CopyButton",
 					BackgroundColor3 = theme.Fill,
-					BackgroundTransparency = 0.86,
-					ZIndex = 2,
+					BackgroundTransparency = 0.9,
+					ZIndex = 3,
 					Parent = surface,
 				})
-				library:Create("UIGradient", {Transparency = NumberSequence.new(0, 1), Parent = headLine})
+				corner(copyBtn, 100)
+				copyGlyph = createIcon(copyBtn, {"lucide:copy", "lucide:clipboard"}, 13, theme.Dim)
+				if copyGlyph then
+					copyGlyph.holder.ZIndex = 4
+				else
+					copyWidth = textWidth("Copy", 11, Enum.Font.GothamSemibold) + 22
+					copyLabel = library:Create("TextLabel", {
+						Name = "Label",
+						Size = UDim2.new(1, 0, 1, 0),
+						BackgroundTransparency = 1,
+						Text = "Copy",
+						TextSize = 11,
+						Font = Enum.Font.GothamSemibold,
+						TextColor3 = theme.Dim,
+						ZIndex = 4,
+						Parent = copyBtn,
+					})
+				end
 			end
-			return headLine
+			return copyBtn
 		end
 
 		local function clickable()
@@ -9459,7 +9084,6 @@ local labelKit = (function()
 			flashM = motor(0, function(v) flashV = v; paint() end, 14, 1)
 		end
 
-		--Style: quyết định kiểu hiển thị + kích thước
 		local function resolve()
 			local raw = string.lower(tostring(option.style or "default"))
 			local custom = typeof(option.color) == "Color3" and option.color or nil
@@ -9487,24 +9111,27 @@ local labelKit = (function()
 				s.muted = true
 			end
 
-			local m = {titleSize = 13}
+			local m = {titleSize = 13, maxR = 12}
 			local sizeOpt = tonumber(option.size)
 			local mode = s.mode
 			if mode == "header" then
-				m.padL, m.padR, m.padT, m.padB, m.minH = 10, 10, 6, 4, 26
-				m.size, m.font, m.icon, m.wrap = sizeOpt or 12, resolveFont(option.font, Enum.Font.GothamBold), 14, false
+				m.padL, m.padR, m.padT, m.padB, m.minH = 4, 4, 3, 3, 30
+				m.size, m.font, m.icon, m.wrap = sizeOpt or 12, resolveFont(option.font, Enum.Font.GothamSemibold), 14, false
 			elseif mode == "title" then
 				m.padL, m.padR, m.padT, m.padB, m.minH = 10, 10, 6, 4, 0
 				m.size, m.font, m.icon, m.wrap = sizeOpt or 15, resolveFont(option.font, Enum.Font.GothamBold), 18, true
 			elseif mode == "code" then
-				m.padL, m.padR, m.padT, m.padB, m.minH = 12, 12, 9, 9, 0
-				m.size, m.font, m.icon, m.wrap = sizeOpt or 12, resolveFont(option.font, Enum.Font.Code), 14, true
+				m.padL, m.padR, m.padT, m.padB, m.minH = 14, 14, 12, 14, 0
+				m.size, m.font, m.icon, m.wrap = sizeOpt or 12, resolveFont(option.font, Enum.Font.Code), 12, true
+				m.maxR = 18
 			elseif mode == "card" then
-				m.padL, m.padR, m.padT, m.padB, m.minH = 12, 12, 10, 10, 0
-				m.size, m.font, m.icon, m.wrap = sizeOpt or 12, resolveFont(option.font, Enum.Font.GothamMedium), 16, true
+				m.padL, m.padR, m.padT, m.padB, m.minH = 10, 16, 10, 10, 0
+				m.size, m.font, m.icon, m.wrap = sizeOpt or 12, resolveFont(option.font, Enum.Font.GothamMedium), 18, true
+				m.tile, m.tilePad, m.maxR = library._pick(42, 38, 34), 10, 22
 			elseif mode == "callout" then
-				m.padL, m.padR, m.padT, m.padB, m.minH = 22, 12, 10, 10, 0
+				m.padL, m.padR, m.padT, m.padB, m.minH = 8, 16, 8, 8, 0
 				m.size, m.font, m.icon, m.wrap = sizeOpt or 12, resolveFont(option.font, Enum.Font.GothamMedium), 16, true
+				m.tile, m.tilePad, m.maxR = library._pick(36, 32, 30), 8, 26
 			else
 				m.padL, m.padR, m.padT, m.padB, m.minH = 10, 10, 4, 4, 24
 				m.size, m.font, m.icon, m.wrap = sizeOpt or 12, resolveFont(option.font, Enum.Font.GothamMedium), 14, true
@@ -9523,103 +9150,254 @@ local labelKit = (function()
 				textCol = custom or (style.muted and theme.SubText:Lerp(theme.Muted, 0.45) or theme.SubText)
 				titleCol, iconCol = theme.Text, custom or theme.SubText
 			elseif mode == "header" then
-				textCol, titleCol, iconCol = custom or theme.Dim, theme.Text, custom or theme.SubText
+				textCol, titleCol, iconCol = custom or theme.Text, theme.Text, custom or theme.Text
 			elseif mode == "title" then
 				textCol, titleCol, iconCol = custom or theme.Text, theme.Text, custom or theme.Text
 			elseif mode == "code" then
-				textCol, titleCol, iconCol = custom or theme.Text, theme.Text, tint or theme.SubText
+				textCol, titleCol, iconCol = custom or theme.Dim:Lerp(theme.Text, 0.4), theme.Dim, theme.SubText
+			elseif mode == "card" then
+				textCol, titleCol = theme.SubText, theme.Text
+				iconCol = onColor(tint or theme.Text)
 			else
-				textCol, titleCol, iconCol = theme.Dim, theme.Text, tint or theme.SubText
+				textCol, titleCol, iconCol = theme.SubText, theme.Text, tint or theme.Text
 			end
 			baseText = textCol
 			textLabel.TextColor3 = textCol
 			if titleLabel then titleLabel.TextColor3 = titleCol end
 			paintIcon(iconObj, iconCol)
-			if bar then bar.BackgroundColor3 = tint or theme.Accent end
-			if glow then glow.BackgroundColor3 = tint or theme.Fill end
-			if chip then
-				local vc = typeof(option.valueColor) == "Color3" and option.valueColor or tint
-				chip.BackgroundColor3 = vc or theme.Fill
-				chip.BackgroundTransparency = vc and 0.84 or 0.9
-				chipStroke.Color = vc or theme.Fill
-				chipStroke.Transparency = vc and 0.6 or 0.88
-				chipText.TextColor3 = vc and vc:Lerp(Color3.new(1, 1, 1), 0.35) or theme.Dim
+			if tile then
+				if mode == "card" then
+					tile.BackgroundColor3 = tint or theme.Text
+					tile.BackgroundTransparency = 0
+				else
+					tile.BackgroundColor3 = tint or theme.Fill
+					tile.BackgroundTransparency = tint and 0.83 or 0.9
+				end
 			end
-			if headLine then headLine.BackgroundColor3 = theme.Fill end
+			if tag then
+				tag.BackgroundColor3 = theme.Fill
+				tagDot.BackgroundColor3 = custom or theme.Text
+			end
+			if chip then
+				local vc = typeof(option.valueColor) == "Color3" and option.valueColor or nil
+				local muted = mode == "header"
+				chip.BackgroundColor3 = theme.Fill
+				chip.BackgroundTransparency = muted and 1 or 0.9
+				chipDot.Visible = vc ~= nil and not muted
+				if vc then chipDot.BackgroundColor3 = vc end
+				chipText.Font = muted and Enum.Font.GothamMedium or Enum.Font.GothamSemibold
+				chipText.TextColor3 = muted and (vc or theme.SubText) or (vc and vc:Lerp(Color3.new(1, 1, 1), 0.55) or theme.Text)
+			end
+			if copyBtn then
+				copyBtn.BackgroundColor3 = theme.Fill
+				paintIcon(copyGlyph, theme.Dim)
+				if copyLabel then copyLabel.TextColor3 = theme.Dim end
+			end
 			if pill then
 				pill.BackgroundColor3 = theme.Text
 				pill.TextColor3 = onColor(theme.Text)
 			end
-			--vô hiệu hoá: làm mờ chữ / icon / badge
 			local dim = option.disabled == true and 0.55 or 0
 			textLabel.TextTransparency = dim
 			if titleLabel then titleLabel.TextTransparency = dim end
 			setIconTransparency(iconObj, dim)
 			if chipText then chipText.TextTransparency = dim end
+			if chipDot then chipDot.BackgroundTransparency = dim end
+			if tagDot then tagDot.BackgroundTransparency = dim end
+			setIconTransparency(copyGlyph, dim)
 		end
 
 		local function layout()
 			if destroyed or not style or not metrics or shownText == nil then return end
 			local m = metrics
+			local mode = style.mode
 			local w = holder.AbsoluteSize.X > 0 and holder.AbsoluteSize.X / library.uiScale or (WIDTH - 16)
 			local hasIcon = iconObj ~= nil
-			local iconShift = hasIcon and (m.icon + 8) or 0
 			local value = (option.value ~= nil and option.value ~= "") and tostring(option.value) or nil
-			local chipW = value and (textWidth(value, 11, Enum.Font.GothamSemibold) + 16) or 0
-			local chipShift = value and (chipW + 8) or 0
-			local textX = m.padL + iconShift
-			local tw = math.max(24, math.floor(w - textX - m.padR - chipShift))
-
-			local title = (titleLabel and option.title ~= nil and option.title ~= "") and tostring(option.title) or nil --titleLabel có thể chưa tạo nếu layout chạy giữa chừng refresh
+			local hasDot = typeof(option.valueColor) == "Color3"
+			local muted = mode == "header"
+			local chipH = 20
+			local chipW = 0
+			if value then
+				chipW = textWidth(value, 11, muted and Enum.Font.GothamMedium or Enum.Font.GothamSemibold)
+					+ (muted and 0 or ((hasDot and 32) or 22))
+			end
 			local rich = option.rich == true
+			local title = (titleLabel and option.title ~= nil and option.title ~= "") and tostring(option.title) or nil
 			local bodyLine = lineHeight(m.size, m.font)
-			local titleH = title and lineHeight(m.titleSize, Enum.Font.GothamBold) or 0
-			local bodyH = 0
-			if shownText ~= "" then
+			local function bodyHeight(tw)
+				if shownText == "" then return 0 end
 				if m.wrap then
-					bodyH = textHeight(shownText, m.size, m.font, tw, rich, true)
-					if m.lines then bodyH = math.min(bodyH, m.lines * bodyLine) end
+					local h = textHeight(shownText, m.size, m.font, tw, rich, true)
+					if m.lines then h = math.min(h, m.lines * bodyLine) end
+					return h
+				end
+				return bodyLine
+			end
+			local function placeIcon(parentObj, x, y, centered)
+				if not iconObj then return end
+				local ih = iconObj.holder
+				if ih.Parent ~= parentObj then ih.Parent = parentObj end
+				ih.ZIndex = parentObj == surface and 3 or 4
+				if centered then
+					ih.AnchorPoint = Vector2.new(0.5, 0.5)
+					ih.Position = UDim2.new(0.5, 0, 0.5, 0)
 				else
-					bodyH = bodyLine
+					ih.AnchorPoint = Vector2.new(0, 0)
+					ih.Position = UDim2.new(0, x, 0, y)
+				end
+				ih.Visible = true
+			end
+			local height
+
+			if mode == "header" then
+				local tagH = 24
+				local titleH = title and lineHeight(m.titleSize, Enum.Font.GothamBold) or 0
+				local gap = title and 4 or 0
+				local tagY = m.padT + titleH + gap
+				local inner = hasIcon and (10 + m.icon + 7) or (10 + 6 + 8)
+				local show = shownText ~= ""
+				local chipShift = value and (chipW + 10) or 0
+				local tw = show and math.max(20, math.min(textWidth(shownText, m.size, m.font), math.floor(w - m.padL - m.padR - inner - 13 - chipShift))) or 0
+				local tg = getTag()
+				tg.Visible = show
+				tg.Position = UDim2.new(0, m.padL, 0, tagY)
+				tg.Size = UDim2.new(0, show and (inner + tw + 13) or 0, 0, tagH)
+				tagDot.Visible = show and not hasIcon
+				tagDot.Position = UDim2.new(0, m.padL + 10, 0, tagY + math.floor((tagH - 6) / 2))
+				textLabel.Position = UDim2.new(0, m.padL + inner, 0, tagY + math.floor((tagH - bodyLine) / 2))
+				textLabel.Size = UDim2.new(0, tw, 0, bodyLine)
+				placeIcon(surface, m.padL + 10, tagY + math.floor((tagH - m.icon) / 2), false)
+				if iconObj then iconObj.holder.Visible = show end
+				if title then
+					titleLabel.Position = UDim2.new(0, m.padL + 10, 0, m.padT)
+					titleLabel.Size = UDim2.new(0, math.max(24, w - m.padL - m.padR - 20), 0, titleH)
+				end
+				height = math.max(m.minH, tagY + tagH + m.padB)
+				if chip then
+					chip.Visible = value ~= nil
+					if value then
+						chip.Size = UDim2.new(0, chipW, 0, chipH)
+						chip.Position = UDim2.new(1, -m.padR - 6, 0, tagY + math.floor((tagH - chipH) / 2))
+						chipText.Position = UDim2.new(0, 0, 0, 0)
+						chipText.Size = UDim2.new(1, 0, 1, 0)
+						chipText.TextXAlignment = Enum.TextXAlignment.Right
+					end
+				end
+			elseif mode == "code" then
+				local copyOn = option.copy == true
+				if copyOn then getCopy() end
+				local tagVisible = title ~= nil or hasIcon
+				local rowOn = tagVisible or copyOn or value ~= nil
+				local rowY, tagH = 8, 22
+				local inner = hasIcon and (10 + m.icon + 6) or 12
+				local chipRight = copyOn and (w - 8 - copyWidth - 6) or (w - 10)
+				local avail = math.floor(chipRight - (value and (chipW + 6) or 0) - 10 - inner - 12)
+				local lh = lineHeight(11, Enum.Font.GothamMedium)
+				local ttw = title and math.max(16, math.min(textWidth(title, 11, Enum.Font.GothamMedium), avail)) or 0
+				local tg = getTag()
+				tg.Visible = tagVisible
+				tg.Position = UDim2.new(0, 10, 0, rowY)
+				tg.Size = UDim2.new(0, title and (inner + ttw + 12) or (10 + m.icon + 10), 0, tagH)
+				tagDot.Visible = false
+				if title then
+					titleLabel.Position = UDim2.new(0, 10 + inner, 0, rowY + math.floor((tagH - lh) / 2))
+					titleLabel.Size = UDim2.new(0, ttw, 0, lh)
+				end
+				placeIcon(surface, 20, rowY + math.floor((tagH - m.icon) / 2), false)
+				if iconObj then iconObj.holder.Visible = tagVisible end
+				if copyBtn then
+					copyBtn.Visible = copyOn
+					copyBtn.Size = UDim2.new(0, copyWidth, 0, 26)
+					copyBtn.Position = UDim2.new(0, w - 8 - copyWidth, 0, rowY - 2)
+					if copyGlyph then
+						copyGlyph.holder.AnchorPoint = Vector2.new(0.5, 0.5)
+						copyGlyph.holder.Position = UDim2.new(0.5, 0, 0.5, 0)
+					end
+				end
+				if chip then
+					chip.Visible = value ~= nil
+					if value then
+						chip.Size = UDim2.new(0, chipW, 0, chipH)
+						chip.Position = UDim2.new(0, chipRight, 0, rowY + math.floor((tagH - chipH) / 2))
+						chipText.Position = hasDot and UDim2.new(0, 22, 0, 0) or UDim2.new(0, 0, 0, 0)
+						chipText.Size = hasDot and UDim2.new(1, -32, 1, 0) or UDim2.new(1, 0, 1, 0)
+						chipText.TextXAlignment = hasDot and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
+					end
+				end
+				local tw = math.max(24, math.floor(w - m.padL - m.padR))
+				local bodyH = bodyHeight(tw)
+				local textTop = rowOn and (rowY + tagH + 8) or m.padT
+				textLabel.Position = UDim2.new(0, m.padL, 0, textTop)
+				textLabel.Size = UDim2.new(0, tw, 0, bodyH)
+				height = textTop + bodyH + m.padB
+			elseif mode == "callout" or mode == "card" then
+				local tileS = hasIcon and m.tile or 0
+				local padL = hasIcon and m.padL or 16
+				local textX = padL + (hasIcon and (tileS + 10) or 0)
+				local chipShift = value and (chipW + 8) or 0
+				local tw = math.max(24, math.floor(w - textX - m.padR - chipShift))
+				local titleH = title and lineHeight(m.titleSize, Enum.Font.GothamBold) or 0
+				local bodyH = bodyHeight(tw)
+				local gap = (title and bodyH > 0) and 2 or 0
+				local content = titleH + gap + bodyH
+				local total = m.padT + content + m.padB
+				height = math.max(hasIcon and (tileS + m.tilePad * 2) or 0, total)
+				local top = m.padT + math.floor((height - total) / 2)
+				if title then
+					titleLabel.Position = UDim2.new(0, textX, 0, top)
+					titleLabel.Size = UDim2.new(0, tw, 0, titleH)
+				end
+				textLabel.Position = UDim2.new(0, textX, 0, top + titleH + gap)
+				textLabel.Size = UDim2.new(0, tw, 0, bodyH)
+				local tl = getTile()
+				tl.Visible = hasIcon
+				tl.Position = UDim2.new(0, padL, 0, math.floor((height - tileS) / 2))
+				tl.Size = UDim2.new(0, tileS, 0, tileS)
+				placeIcon(tl, 0, 0, true)
+				if chip then
+					chip.Visible = value ~= nil
+					if value then
+						chip.Size = UDim2.new(0, chipW, 0, chipH)
+						chip.Position = UDim2.new(1, -m.padR, 0, math.floor((height - chipH) / 2))
+						chipText.Position = hasDot and UDim2.new(0, 22, 0, 0) or UDim2.new(0, 0, 0, 0)
+						chipText.Size = hasDot and UDim2.new(1, -32, 1, 0) or UDim2.new(1, 0, 1, 0)
+						chipText.TextXAlignment = hasDot and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
+					end
+				end
+			else
+				local iconShift = hasIcon and (m.icon + 8) or 0
+				local chipShift = value and (chipW + 8) or 0
+				local textX = m.padL + iconShift
+				local tw = math.max(24, math.floor(w - textX - m.padR - chipShift))
+				local titleH = title and lineHeight(m.titleSize, Enum.Font.GothamBold) or 0
+				local bodyH = bodyHeight(tw)
+				local gap = (title and bodyH > 0) and 2 or 0
+				local content = titleH + gap + bodyH
+				local firstLine = title and titleH or (bodyH > 0 and bodyLine or titleH)
+				if hasIcon then content = math.max(content, m.icon) end
+				local total = m.padT + content + m.padB
+				height = math.max(m.minH, total)
+				local top = m.padT + math.floor((height - total) / 2)
+				if title then
+					titleLabel.Position = UDim2.new(0, textX, 0, top)
+					titleLabel.Size = UDim2.new(0, tw, 0, titleH)
+				end
+				textLabel.Position = UDim2.new(0, textX, 0, top + titleH + gap)
+				textLabel.Size = UDim2.new(0, tw, 0, bodyH)
+				placeIcon(surface, m.padL, math.floor(top + (firstLine - m.icon) / 2 + 0.5), false)
+				if chip then
+					chip.Visible = value ~= nil
+					if value then
+						chip.Size = UDim2.new(0, chipW, 0, chipH)
+						chip.Position = UDim2.new(1, -m.padR, 0, math.floor(top + (firstLine - chipH) / 2 + 0.5))
+						chipText.Position = hasDot and UDim2.new(0, 22, 0, 0) or UDim2.new(0, 0, 0, 0)
+						chipText.Size = hasDot and UDim2.new(1, -32, 1, 0) or UDim2.new(1, 0, 1, 0)
+						chipText.TextXAlignment = hasDot and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center
+					end
 				end
 			end
-			local gap = (title and bodyH > 0) and 2 or 0
-			local content = titleH + gap + bodyH
-			local firstLine = title and titleH or (bodyH > 0 and bodyLine or titleH)
-			if hasIcon then content = math.max(content, m.icon) end
-			local total = m.padT + content + m.padB
-			local height = math.max(m.minH, total)
-			local top = m.padT + math.floor((height - total) / 2)
-
-			if title then
-				titleLabel.Position = UDim2.new(0, textX, 0, top)
-				titleLabel.Size = UDim2.new(0, tw, 0, titleH)
-			end
-			textLabel.Position = UDim2.new(0, textX, 0, top + titleH + gap)
-			textLabel.Size = UDim2.new(0, tw, 0, bodyH)
-
-			if iconObj then
-				iconObj.holder.AnchorPoint = Vector2.new(0, 0)
-				iconObj.holder.Position = UDim2.new(0, m.padL, 0, math.floor(top + (firstLine - m.icon) / 2 + 0.5))
-			end
-			if chip then
-				chip.Visible = value ~= nil
-				if value then
-					chip.Size = UDim2.new(0, chipW, 0, 18)
-					chip.Position = UDim2.new(1, -m.padR, 0, math.floor(top + (firstLine - 18) / 2 + 0.5))
-				end
-			end
-			if style.mode == "header" then
-				local rule = getRule()
-				local used = math.min(tw, textWidth(shownText, m.size, m.font))
-				local x0 = textX + used + 10
-				local rw = math.floor(w - x0 - m.padR - chipShift)
-				rule.Visible = shownText ~= "" and rw >= 16
-				rule.Position = UDim2.new(0, x0, 0, math.floor(top + bodyLine / 2))
-				rule.Size = UDim2.new(0, math.max(0, rw), 0, 1)
-			elseif headLine then
-				headLine.Visible = false
-			end
+			surfCorner.CornerRadius = UDim.new(0, math.floor(math.min(height / 2, m.maxR)))
 			holder.Size = UDim2.new(1, 0, 0, height)
 		end
 
@@ -9629,12 +9407,31 @@ local labelKit = (function()
 			local hv, pv, fv = hoverV, pressV, flashV
 			local clk = clickable()
 			local fcol = flashColor or tint or theme.Fill
-			if mode == "callout" or mode == "card" or mode == "code" then
-				local baseT = mode == "callout" and 0.9 or (mode == "code" and 0.93 or 0.955)
-				surface.BackgroundColor3 = fv > 0.01 and (tint or theme.Fill):Lerp(fcol, c01(fv)) or (tint or theme.Fill)
-				surface.BackgroundTransparency = c01(baseT - (clk and (0.04 * hv + 0.05 * pv) or 0) - 0.22 * fv)
-				line.Color = tint or theme.Fill
-				line.Transparency = c01((tint and 0.72 or 0.9) - (clk and (tint and 0.2 or 0.1) * hv or 0) - 0.3 * fv)
+			local lift = clk and (0.04 * hv + 0.05 * pv) or 0
+			if mode == "callout" or mode == "card" then
+				surface.BackgroundColor3 = fv > 0.01 and theme.Fill:Lerp(fcol, c01(fv)) or theme.Fill
+				surface.BackgroundTransparency = c01(0.945 - lift - 0.2 * fv)
+				line.Color = theme.Fill
+				if mode == "card" then
+					line.Transparency = c01(0.93 - (clk and 0.1 * hv or 0) - 0.3 * fv)
+				else
+					line.Transparency = c01(1 - (clk and 0.12 * hv or 0) - 0.3 * fv)
+				end
+			elseif mode == "code" then
+				surface.BackgroundColor3 = fv > 0.01 and theme.Tray:Lerp(fcol, c01(fv) * 0.25) or theme.Tray
+				surface.BackgroundTransparency = 0
+				line.Color = theme.Fill
+				line.Transparency = c01(0.9 - (clk and 0.12 * hv or 0) - 0.3 * fv)
+				if copyBtn then
+					copyBtn.BackgroundTransparency = c01(0.9 - (clk and (0.1 * hv + 0.1 * pv) or 0) - 0.3 * fv)
+				end
+			elseif mode == "header" then
+				surface.BackgroundTransparency = 1
+				line.Transparency = 1
+				if tag then
+					tag.BackgroundColor3 = fv > 0.01 and theme.Fill:Lerp(fcol, c01(fv)) or theme.Fill
+					tag.BackgroundTransparency = c01(0.91 - lift - 0.25 * fv)
+				end
 			else
 				surface.BackgroundColor3 = fv > 0.01 and fcol or theme.Fill
 				surface.BackgroundTransparency = c01(1 - (clk and (0.06 * hv + 0.04 * pv) or 0) - 0.2 * fv)
@@ -9665,6 +9462,7 @@ local labelKit = (function()
 			if destroyed then return end
 			style, metrics = resolve()
 			local m = metrics
+			local mode = style.mode
 			holder.Visible = option.visible ~= false
 			setIcon()
 
@@ -9676,6 +9474,7 @@ local labelKit = (function()
 			textLabel.RichText = option.rich == true
 			textLabel.TextWrapped = m.wrap
 			textLabel.TextXAlignment = resolveAlign(option.align, Enum.TextXAlignment.Left)
+			if mode == "header" then textLabel.TextXAlignment = Enum.TextXAlignment.Left end
 			textLabel.TextTruncate = (m.lines or not m.wrap) and Enum.TextTruncate.AtEnd or Enum.TextTruncate.None
 			textLabel.Visible = shownText ~= ""
 
@@ -9684,21 +9483,26 @@ local labelKit = (function()
 				local tl = getTitle()
 				tl.Visible = true
 				tl.Text = tostring(option.title)
-				tl.TextSize = m.titleSize
 				tl.RichText = option.rich == true
-				tl.TextXAlignment = resolveAlign(option.align, Enum.TextXAlignment.Left)
+				if mode == "code" then
+					tl.Font = Enum.Font.GothamMedium
+					tl.TextSize = 11
+					tl.TextXAlignment = Enum.TextXAlignment.Left
+				else
+					tl.Font = Enum.Font.GothamBold
+					tl.TextSize = m.titleSize
+					tl.TextXAlignment = resolveAlign(option.align, Enum.TextXAlignment.Left)
+				end
 			elseif titleLabel then
 				titleLabel.Visible = false
 			end
 
-			local mode = style.mode
-			if mode == "callout" then
-				getBar().Visible = true
-				getGlow().Visible = not library.lite
-			else
-				if bar then bar.Visible = false end
-				if glow then glow.Visible = false end
+			if mode ~= "callout" and mode ~= "card" and tile then tile.Visible = false end
+			if mode ~= "header" and mode ~= "code" and tag then
+				tag.Visible = false
+				tagDot.Visible = false
 			end
+			if mode ~= "code" and copyBtn then copyBtn.Visible = false end
 
 			local hasValue = option.value ~= nil and option.value ~= ""
 			if hasValue then
@@ -9714,7 +9518,6 @@ local labelKit = (function()
 			paint()
 		end
 
-		--chữ "Copied" nhỏ hiện thoáng qua ở góc phải khi chép xong
 		local pillToken = 0
 		local function showPill(text)
 			if not pill then
@@ -9730,12 +9533,12 @@ local labelKit = (function()
 					ZIndex = 6,
 					Parent = surface,
 				})
-				corner(pill, 9)
+				corner(pill, 100)
 			end
 			pillToken = pillToken + 1
 			local token = pillToken
 			pill.Text = text
-			pill.Size = UDim2.new(0, textWidth(text, 11, Enum.Font.GothamBold) + 18, 0, 18)
+			pill.Size = UDim2.new(0, textWidth(text, 11, Enum.Font.GothamBold) + 20, 0, 20)
 			pill.Position = UDim2.new(1, -8, 0, 6)
 			tween(pill, 0.15, {BackgroundTransparency = 0.08, TextTransparency = 0})
 			task.delay(1.2, function()
@@ -9796,7 +9599,7 @@ local labelKit = (function()
 			layout()
 		end)
 		textLabel:GetPropertyChangedSignal("TextBounds"):Connect(function()
-			if option.rich == true then layout() end --RichText: đo lại theo chữ thật sau khi vẽ
+			if option.rich == true then layout() end
 		end)
 		attachTooltip(surface, option)
 
@@ -9809,30 +9612,8 @@ local labelKit = (function()
 		refresh()
 	end
 
-
-	--[[ ============================================================================
-		NOTIFY v5  (library:Notify viết lại)
-		library:Notify("nội dung", 4)  |  library:Notify("Tiêu đề", "nội dung", 4)  |  library:Notify({
-			Title, Content (Description / Text / Message),
-			Duration = 4,                   --giây; <= 0 hoặc Persistent = true: không tự đóng
-			Type = "success" | "error" | "warning" | "info" | "loading"   (loading: vòng xoay, không tự đóng)
-			Icon = "lucide:bell" | rbxassetid | false,  IconColor = Color3,  Color = Color3 (màu nhấn riêng),
-			Progress = 0..1 (hoặc 0..100)   --thanh tiến trình thật; không có thì thanh chạy theo thời gian
-			Buttons = { {Text = "Hoàn tác", Callback = fn, Style = "primary"|"danger"|"success", Keep = false}, "Đóng" },
-			Id = "khoá",                    --cùng Id thì cập nhật toast cũ thay vì tạo thêm
-			Position = "TopRight" | "TopLeft" | "TopCenter" | "BottomRight" | "BottomLeft" | "BottomCenter",
-			Width, RichText, Sound = rbxassetid, Volume,
-			Closable = true, ClickToDismiss = true, Swipe = true, PauseOnHover = true, ShowProgress = true,
-			Callback = fn (bấm vào toast), OnClose = fn(handle, lý do)
-		})
-		Trả về handle: Close, Update({...}), SetTitle, SetContent, SetType, SetIcon, SetProgress, SetDuration,
-		Pause, Resume, Restart, IsOpen, OnClose(fn).  (handle.Close() không cần dấu ":" như bản cũ)
-		library:ClearNotifications(), library:SetNotifyPosition(pos), library.maxNotifications, library.notifyWidth.
-		Gọi Notify trước library:Init() vẫn được: toast được xếp hàng và hiện khi Init.
-	============================================================================ ]]
-
 	local TOAST_GAP = 8
-	local toastDrag --{t, input, start, moved}: toast đang bị nhấn / kéo
+	local toastDrag
 
 	local function removeValue(list, value)
 		if not list then return end
@@ -9860,7 +9641,6 @@ local labelKit = (function()
 		return c01(p)
 	end
 
-	--Đọc bảng info (chấp nhận nhiều tên khoá) thành state chuẩn; chỉ trả về khoá có trong info
 	local function readInfo(info)
 		local s = {}
 		local function put(key, ...)
@@ -9924,7 +9704,6 @@ local labelKit = (function()
 		return math.floor(math.clamp(w, 200, math.max(200, screenSize().X - 24)))
 	end
 
-	--Mỗi góc màn hình một khung chứa riêng (xếp chồng bằng UIListLayout)
 	local function notifyHolderFor(key)
 		local holders = library.notifyHolders
 		if not holders then
@@ -10005,7 +9784,6 @@ local labelKit = (function()
 		end
 	end
 
-	--Kéo / nhả toast: dùng chung một cặp sự kiện toàn cục (đăng ký một lần)
 	local function ensureToastDrag()
 		if library.toastDragBound then return end
 		library.toastDragBound = true
@@ -10032,28 +9810,36 @@ local labelKit = (function()
 		local dirX = holder.side == "right" and 1 or (holder.side == "left" and -1 or 0)
 		local dirY = holder.side == "center" and (holder.top and -1 or 1) or 0
 		local lite = library.lite == true
-		local BTN_H = library._pick(32, 28, 30)
-		local CLOSE = library._pick(28, 24, 26)
+		local BTN_H = library._pick(36, 32, 34)
+		local CLOSE = library._pick(26, 22, 24)
+		local RING = library._pick(40, 36, 34)
+		local ICON = RING >= 40 and 18 or 16
+		local RING_W = 3
+		local PAD_L = 8
+		local DIAM = RING - RING_W * 2
+		local HALF = RING / 2
+		local NK = NumberSequenceKeypoint.new
 
 		local t = {nw = toastWidth(st), elapsed = 0, progShown = 0, hover = false, held = false, paused = false,
 			closed = false, dead = false, spinAngle = 0}
+		t.cw = t.nw
 		handle._t = t
 		t.handle = handle
 		holder.order = holder.order + 1
 		holder.frame.Size = UDim2.new(0, t.nw, 1, -24)
 
-		local tint, iconColor, iconObj, iconKey, dot = theme.Accent, theme.Text, nil, nil, nil
+		local tint, iconColor, iconObj, iconKey = theme.Accent, theme.Text, nil, nil
 		local appearV, heightV, swipeV, hoverV, closeV = 0, 0, 0, 0, 0
 		local appearM, heightM, swipeM, hoverM, closeM
 		local btns, btnRow = {}, nil
 		local barMode = "none"
+		local lastFrac = -1
 		local paint, fit
 
-		--khung
 		local wrapper = library:Create("Frame", {
 			Name = "Toast",
 			LayoutOrder = holder.order,
-			Size = UDim2.new(0, t.nw, 0, 0),
+			Size = UDim2.new(0, t.cw, 0, 0),
 			BackgroundTransparency = 1,
 			Parent = holder.frame,
 		})
@@ -10066,76 +9852,133 @@ local labelKit = (function()
 			Parent = wrapper,
 		})
 		local scale = library:Create("UIScale", {Scale = lite and 1 or 0.92, Parent = slide})
-		shadow(slide)
+		local shadowLayers = {}
+		if not lite then
+			for _, layer in ipairs({{2, 0.88}, {6, 0.93}, {11, 0.96}, {17, 0.98}}) do
+				local e = layer[1]
+				local f = library:Create("Frame", {
+					Name = "Shadow",
+					Position = UDim2.new(0, -e, 0, -e + 5),
+					Size = UDim2.new(1, e * 2, 1, e * 2),
+					BackgroundColor3 = Color3.new(0, 0, 0),
+					BackgroundTransparency = layer[2],
+					Parent = slide,
+				})
+				shadowLayers[#shadowLayers + 1] = {c = corner(f, 26 + e), e = e}
+			end
+		end
 		local toast = library:Create("TextButton", {
 			Name = "Card",
 			Size = UDim2.new(1, 0, 1, 0),
-			BackgroundColor3 = theme.Header,
+			BackgroundColor3 = theme.Tray,
 			ClipsDescendants = true,
 			Parent = slide,
 		})
-		corner(toast, 12)
-		local line = stroke(toast, theme.Fill, 1, 0.84)
+		local toastCorner = corner(toast, 26)
+		local line = stroke(toast, theme.Fill, 1, 0.89)
 		handle.Instance = toast
 
-		local glow = library:Create("Frame", {
-			Name = "Glow",
-			Size = UDim2.new(1, 0, 1, 0),
-			BackgroundColor3 = tint,
+		local ring = library:Create("Frame", {
+			Name = "Ring",
+			Position = UDim2.new(0, PAD_L, 0, 8),
+			Size = UDim2.new(0, RING, 0, RING),
 			BackgroundTransparency = 1,
-			Visible = not lite,
-			ZIndex = 1,
-			Parent = toast,
-		})
-		corner(glow, 12)
-		library:Create("UIGradient", {
-			Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 0.84),
-				NumberSequenceKeypoint.new(0.6, 1),
-				NumberSequenceKeypoint.new(1, 1),
-			}),
-			Parent = glow,
-		})
-
-		local badge = library:Create("Frame", {
-			Name = "Badge",
-			Position = UDim2.new(0, 14, 0, 14),
-			Size = UDim2.new(0, 28, 0, 28),
-			BackgroundColor3 = tint,
-			BackgroundTransparency = 0.84,
-			Visible = false,
 			ZIndex = 2,
 			Parent = toast,
 		})
-		library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = badge})
-		dot = library:Create("Frame", {
+		local function circleStroke(parentFrame, pos, z)
+			local c = library:Create("Frame", {
+				Position = pos,
+				Size = UDim2.new(0, DIAM, 0, DIAM),
+				BackgroundTransparency = 1,
+				ZIndex = z,
+				Parent = parentFrame,
+			})
+			corner(c, 100)
+			local s = library:Create("UIStroke", {
+				Color = tint,
+				Thickness = RING_W,
+				Transparency = 0,
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+				Parent = c,
+			})
+			return c, s
+		end
+		local _, trackStroke = circleStroke(ring, UDim2.new(0, RING_W, 0, RING_W), 2)
+		local arcWrap = library:Create("Frame", {
+			Name = "Arc",
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			ZIndex = 3,
+			Parent = ring,
+		})
+		local halfL = library:Create("Frame", {
+			Name = "Left",
+			Size = UDim2.new(0, HALF, 1, 0),
+			BackgroundTransparency = 1,
+			ClipsDescendants = true,
+			ZIndex = 3,
+			Parent = arcWrap,
+		})
+		local halfR = library:Create("Frame", {
+			Name = "Right",
+			Position = UDim2.new(0, HALF, 0, 0),
+			Size = UDim2.new(0, HALF, 1, 0),
+			BackgroundTransparency = 1,
+			ClipsDescendants = true,
+			ZIndex = 3,
+			Parent = arcWrap,
+		})
+		local _, strokeL = circleStroke(halfL, UDim2.new(0, RING_W, 0, RING_W), 4)
+		local _, strokeR = circleStroke(halfR, UDim2.new(0, RING_W - HALF, 0, RING_W), 4)
+		local stepSeq = NumberSequence.new({NK(0, 0), NK(0.5, 0), NK(0.501, 1), NK(1, 1)})
+		local gradL = library:Create("UIGradient", {Transparency = stepSeq, Parent = strokeL})
+		local gradR = library:Create("UIGradient", {Transparency = stepSeq, Parent = strokeR})
+		local spinC, spinStroke = circleStroke(ring, UDim2.new(0, RING_W, 0, RING_W), 4)
+		spinC.Visible = false
+		local spinGrad = library:Create("UIGradient", {
+			Transparency = NumberSequence.new({NK(0, 0), NK(0.22, 0), NK(0.221, 1), NK(1, 1)}),
+			Parent = spinStroke,
+		})
+
+		local disc = library:Create("Frame", {
+			Name = "Disc",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			Size = UDim2.new(0, DIAM - 2, 0, DIAM - 2),
+			BackgroundColor3 = tint,
+			BackgroundTransparency = 0.85,
+			ZIndex = 2,
+			Parent = ring,
+		})
+		corner(disc, 100)
+		local dot = library:Create("Frame", {
 			Name = "Dot",
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.new(0.5, 0, 0.5, 0),
 			Size = UDim2.new(0, 8, 0, 8),
 			BackgroundColor3 = tint,
 			Visible = false,
-			ZIndex = 3,
-			Parent = badge,
+			ZIndex = 4,
+			Parent = disc,
 		})
-		library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = dot})
-		--ảnh (Image = rbxassetid, vd avatar): thay icon trong huy hiệu, bo tròn
+		corner(dot, 100)
 		local imageLabel = library:Create("ImageLabel", {
 			Name = "Image",
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundTransparency = 1,
 			ScaleType = Enum.ScaleType.Crop,
 			Visible = false,
-			ZIndex = 3,
-			Parent = badge,
+			ZIndex = 4,
+			Parent = disc,
 		})
-		library:Create("UICorner", {CornerRadius = UDim.new(0.5, 0), Parent = imageLabel})
+		corner(imageLabel, 100)
 
 		local titleLabel = library:Create("TextLabel", {
 			Name = "Title",
 			BackgroundTransparency = 1,
 			TextSize = 13,
-			Font = Enum.Font.GothamBold,
+			Font = Enum.Font.GothamSemibold,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextYAlignment = Enum.TextYAlignment.Top,
 			TextTruncate = Enum.TextTruncate.AtEnd,
@@ -10156,36 +9999,29 @@ local labelKit = (function()
 		local closeBtn = library:Create("TextButton", {
 			Name = "Close",
 			AnchorPoint = Vector2.new(1, 0),
-			Position = UDim2.new(1, -8, 0, 8),
+			Position = UDim2.new(1, -10, 0, 8),
 			Size = UDim2.new(0, CLOSE, 0, CLOSE),
 			BackgroundColor3 = theme.Fill,
 			BackgroundTransparency = 1,
 			ZIndex = 4,
 			Parent = toast,
 		})
-		corner(closeBtn, CLOSE / 2)
-		local closeGlyph = glyph(closeBtn, {"lucide:x"}, "x", 13, theme.SubText)
+		corner(closeBtn, 100)
+		local closeGlyph = glyph(closeBtn, {"lucide:x"}, "x", 12, theme.Dim)
 
-		local track = library:Create("Frame", {
-			Name = "Track",
-			Position = UDim2.new(0, 14, 1, -13),
-			Size = UDim2.new(1, -28, 0, 3),
-			BackgroundColor3 = theme.Fill,
-			BackgroundTransparency = 0.92,
-			ClipsDescendants = true,
-			Visible = false,
-			ZIndex = 2,
-			Parent = toast,
-		})
-		corner(track, 2)
-		local fill = library:Create("Frame", {
-			Name = "Fill",
-			Size = UDim2.new(1, 0, 1, 0),
-			BackgroundColor3 = tint,
-			ZIndex = 3,
-			Parent = track,
-		})
-		corner(fill, 2)
+		local function setRing(frac)
+			frac = c01(frac)
+			if math.abs(frac - lastFrac) < 0.0005 then return end
+			lastFrac = frac
+			local deg = frac * 360
+			gradR.Rotation = math.min(deg, 180)
+			gradL.Rotation = math.max(deg, 180)
+		end
+
+		local function plainW(text, size, font, rich)
+			if rich then text = stripRich(text) end
+			return textWidth(text, size, font)
+		end
 
 		local function overControl(pos)
 			if closeBtn.Visible and insideObj(closeBtn, pos) then return true end
@@ -10195,10 +10031,9 @@ local labelKit = (function()
 			return false
 		end
 
-		--Vẽ lại theo các giá trị lò xo (xuất hiện, chiều cao, vuốt, hover)
 		function paint()
 			if t.dead then return end
-			local W = t.nw
+			local W = t.cw
 			local appear = appearV
 			local o = c01(appear) * (1 - c01(math.abs(swipeV) / (W * 0.85)))
 			local function T(base) return c01(1 - (1 - base) * o) end
@@ -10210,14 +10045,21 @@ local labelKit = (function()
 			slide.Position = UDim2.new(0.5, dirX * out * (W + 24) + swipeV, 0, h / 2 + dirY * out * 48)
 			scale.Scale = lite and 1 or mix(0.92, 1, c01(appear))
 
-			toast.BackgroundColor3 = theme.Header
-			toast.BackgroundTransparency = T(0.03)
-			line.Color = tint:Lerp(theme.Fill, 0.5)
-			line.Transparency = T(mix(0.84, 0.6, hoverV))
-			glow.BackgroundColor3 = tint
-			glow.BackgroundTransparency = c01(1 - o)
-			badge.BackgroundColor3 = tint
-			badge.BackgroundTransparency = t.hasImage and 1 or T(0.84)
+			toast.BackgroundColor3 = theme.Tray
+			toast.BackgroundTransparency = T(0.02)
+			line.Color = theme.Fill
+			line.Transparency = T(mix(0.89, 0.78, hoverV))
+
+			trackStroke.Color = theme.Fill
+			trackStroke.Transparency = T(0.86)
+			strokeL.Color = tint
+			strokeR.Color = tint
+			spinStroke.Color = tint
+			strokeL.Transparency = T(0)
+			strokeR.Transparency = T(0)
+			spinStroke.Transparency = T(0)
+			disc.BackgroundColor3 = tint
+			disc.BackgroundTransparency = t.hasImage and 1 or T(0.85)
 			imageLabel.ImageTransparency = T(0)
 			dot.BackgroundColor3 = tint
 			dot.BackgroundTransparency = T(0)
@@ -10225,17 +10067,14 @@ local labelKit = (function()
 			titleLabel.TextTransparency = T(0)
 			contentLabel.TextTransparency = T(0.04)
 
-			closeBtn.BackgroundTransparency = T(mix(1, 0.88, closeV))
-			closeGlyph.paint(theme.SubText:Lerp(theme.Text, closeV))
-			closeGlyph.fade(T(mix(TOUCH and 0.2 or mix(0.65, 0.25, hoverV), 0, closeV)))
+			local vis = TOUCH and 1 or hoverV
+			closeBtn.BackgroundTransparency = T(mix(1, mix(0.87, 0.8, closeV), vis))
+			closeGlyph.paint(theme.Dim:Lerp(theme.Text, closeV))
+			closeGlyph.fade(T(mix(1, 0.1, vis)))
 
-			track.BackgroundTransparency = T(0.92)
-			fill.BackgroundColor3 = tint
-			fill.BackgroundTransparency = T(0.05)
 			for _, b in ipairs(btns) do b.paint(T) end
 		end
 
-		--Nút hành động
 		local function destroyButtons()
 			for _, b in ipairs(btns) do b.destroy() end
 			btns = {}
@@ -10261,7 +10100,7 @@ local labelKit = (function()
 							or (styleName == "success" and library.themes.Emerald) or nil
 					end
 					local solid = styleName == "primary" or styleName == "solid"
-					if solid and not color then color = tint end
+					if solid and not color then color = theme.Text end
 					local callback = pick(spec, "Callback", "callback", "OnClick", "onClick")
 					local keep = pick(spec, "Keep", "keep", "KeepOpen", "keepOpen") == true
 
@@ -10271,10 +10110,10 @@ local labelKit = (function()
 						ZIndex = 3,
 						Parent = btnRow,
 					})
-					corner(b.btn, 7)
-					local bline = stroke(b.btn, color or theme.Fill, 1, 0.9)
+					corner(b.btn, 100)
 					local blabel = library:Create("TextLabel", {
-						Size = UDim2.new(1, 0, 1, 0),
+						Size = UDim2.new(1, -16, 1, 0),
+						Position = UDim2.new(0, 8, 0, 0),
 						BackgroundTransparency = 1,
 						Text = text,
 						TextSize = 12,
@@ -10289,16 +10128,16 @@ local labelKit = (function()
 					b.paint = function(T)
 						local hv = b.hoverV
 						if solid then
-							b.btn.BackgroundTransparency = T(mix(0, 0.14, hv) + (b.down and 0.12 or 0))
-							bline.Transparency = 1
+							b.btn.BackgroundColor3 = color
+							b.btn.BackgroundTransparency = T(mix(0, 0.12, hv) + (b.down and 0.1 or 0))
 							blabel.TextColor3 = onKey
 						elseif color then
-							b.btn.BackgroundTransparency = T(mix(0.88, 0.8, hv))
-							bline.Transparency = T(mix(0.6, 0.35, hv))
-							blabel.TextColor3 = color:Lerp(Color3.new(1, 1, 1), 0.3)
+							b.btn.BackgroundColor3 = color
+							b.btn.BackgroundTransparency = T(mix(0.84, 0.74, hv) - (b.down and 0.05 or 0))
+							blabel.TextColor3 = color:Lerp(Color3.new(1, 1, 1), 0.35)
 						else
-							b.btn.BackgroundTransparency = T(mix(0.93, 0.86, hv) - (b.down and 0.04 or 0))
-							bline.Transparency = T(mix(0.9, 0.72, hv))
+							b.btn.BackgroundColor3 = theme.Fill
+							b.btn.BackgroundTransparency = T(mix(0.88, 0.8, hv) - (b.down and 0.05 or 0))
 							blabel.TextColor3 = theme.Text
 						end
 						blabel.TextTransparency = T(0)
@@ -10328,52 +10167,64 @@ local labelKit = (function()
 
 		function fit()
 			if t.dead then return end
-			local W = t.nw
-			local hasBadge = badge.Visible
-			local leftX = 14 + (hasBadge and 40 or 0)
-			local rightPad = closeBtn.Visible and (CLOSE + 16) or 14
-			local tw = math.max(60, W - leftX - rightPad)
+			local maxW = t.nw
+			local textX = PAD_L + RING + 12
+			local rightPad = closeBtn.Visible and (CLOSE + 18) or 20
 			local hasTitle, hasBody = titleLabel.Visible, contentLabel.Visible
+			local rich = st.rich == true
 			local bodySize = hasTitle and 12 or 13
 			contentLabel.TextSize = bodySize
 			contentLabel.Font = Enum.Font.GothamMedium
-			local titleH = hasTitle and 18 or 0
-			local bodyH = hasBody and textHeight(contentLabel.Text, bodySize, Enum.Font.GothamMedium, tw, st.rich == true, true) or 0
-			local gap = (hasTitle and hasBody) and 3 or 0
-			local block = titleH + gap + bodyH
-			local blockH = math.max(block, hasBadge and 28 or 0)
-			local top = 14
-			local textTop = top + math.floor((blockH - block) / 2)
+			titleLabel.Font = Enum.Font.GothamSemibold
+			local hasButtons = btnRow ~= nil and #btns > 0
 
-			titleLabel.Position = UDim2.new(0, leftX, 0, textTop)
+			local maxTW = math.max(60, maxW - textX - rightPad)
+			local titleW = hasTitle and plainW(titleLabel.Text, 13, Enum.Font.GothamSemibold, rich) or 0
+			local bodyW = hasBody and plainW(contentLabel.Text, bodySize, Enum.Font.GothamMedium, rich) or 0
+			local want = math.min(maxTW, math.max(60, math.max(titleW, bodyW) + 4))
+			local cw = hasButtons and maxW or (textX + want + rightPad)
+			cw = math.min(maxW, math.max(cw, math.min(maxW, 148)))
+			local tw = math.max(60, cw - textX - rightPad)
+
+			local titleH = hasTitle and 17 or 0
+			local bodyH = hasBody and textHeight(contentLabel.Text, bodySize, Enum.Font.GothamMedium, tw, rich, true) or 0
+			local gap = (hasTitle and hasBody) and 1 or 0
+			local textH = titleH + gap + bodyH
+			local headH = math.max(RING + 16, textH + 22)
+			local textTop = math.floor((headH - textH) / 2)
+
+			ring.Position = UDim2.new(0, PAD_L, 0, math.floor((headH - RING) / 2))
+			titleLabel.Position = UDim2.new(0, textX, 0, textTop)
 			titleLabel.Size = UDim2.new(0, tw, 0, titleH)
-			contentLabel.Position = UDim2.new(0, leftX, 0, textTop + titleH + gap)
+			contentLabel.Position = UDim2.new(0, textX, 0, textTop + titleH + gap)
 			contentLabel.Size = UDim2.new(0, tw, 0, bodyH)
+			closeBtn.Position = UDim2.new(1, -10, 0, math.floor((headH - CLOSE) / 2))
 
-			local bottom = top + blockH
-			if btnRow and #btns > 0 then
-				local rowY = bottom + 10
-				local avail = W - leftX - 14
-				local gapB = 6
-				local sum = 0
-				for _, b in ipairs(btns) do
-					b.w = math.max(56, b.tw + 24)
-					sum = sum + b.w
-				end
-				local gaps = gapB * (#btns - 1)
-				local k = (sum + gaps) > avail and ((avail - gaps) / sum) or 1
-				local x = 0
-				for _, b in ipairs(btns) do
-					local bw = math.max(24, math.floor(b.w * k))
-					b.btn.Position = UDim2.new(0, x, 0, 0)
+			local total = headH
+			if hasButtons then
+				local rowY = headH - 3
+				local rowX = 12
+				local avail = cw - rowX - 14
+				local gapB = 8
+				local n = #btns
+				local bw = math.max(24, math.floor((avail - gapB * (n - 1)) / n))
+				for i, b in ipairs(btns) do
+					b.btn.Position = UDim2.new(0, (i - 1) * (bw + gapB), 0, 0)
 					b.btn.Size = UDim2.new(0, bw, 1, 0)
-					x = x + bw + gapB
 				end
-				btnRow.Position = UDim2.new(0, leftX, 0, rowY)
+				btnRow.Position = UDim2.new(0, rowX, 0, rowY)
 				btnRow.Size = UDim2.new(0, avail, 0, BTN_H)
-				bottom = rowY + BTN_H
+				total = rowY + BTN_H + 12
 			end
-			local total = math.max(48, bottom + (track.Visible and 22 or 14))
+			total = math.max(52, total)
+
+			local r = math.floor(math.min(total / 2, 28))
+			toastCorner.CornerRadius = UDim.new(0, r)
+			for _, sl in ipairs(shadowLayers) do
+				sl.c.CornerRadius = UDim.new(0, r + sl.e)
+			end
+
+			t.cw = cw
 			t.h = total
 			local goal = total + TOAST_GAP
 			if t.first then
@@ -10384,7 +10235,6 @@ local labelKit = (function()
 			end
 		end
 
-		--Áp state (title, content, type, icon, ...) lên giao diện; gọi lại được bất cứ lúc nào (Update)
 		local function refresh()
 			if t.dead then return end
 			st = handle.state
@@ -10392,7 +10242,7 @@ local labelKit = (function()
 			t.kindName = name
 			tint = typeof(st.color) == "Color3" and st.color or ((def and def[1]) or theme.Accent)
 			local spec = st.icon
-			if spec == nil and def then spec = def[2] end
+			if spec == nil and def and name ~= "loading" then spec = def[2] end
 			if spec == false then spec = nil end
 			iconColor = typeof(st.iconColor) == "Color3" and st.iconColor or tint
 
@@ -10404,13 +10254,11 @@ local labelKit = (function()
 					iconObj = nil
 				end
 				if spec ~= nil then
-					iconObj = createIcon(badge, spec, 16, iconColor)
-					if iconObj then iconObj.holder.ZIndex = 3 end
+					iconObj = createIcon(disc, spec, ICON, iconColor)
+					if iconObj then iconObj.holder.ZIndex = 4 end
 				end
 			end
 			paintIcon(iconObj, iconColor)
-			t.spin = name == "loading" and st.icon == nil and iconObj ~= nil
-			if not t.spin and iconObj then iconObj.holder.Rotation = 0 end
 			local img = st.image
 			if type(img) == "number" then img = "rbxassetid://" .. tostring(img) end
 			local hasImage = type(img) == "string" and img ~= ""
@@ -10418,8 +10266,7 @@ local labelKit = (function()
 			imageLabel.Visible = hasImage
 			if hasImage then imageLabel.Image = img end
 			if iconObj then iconObj.holder.Visible = not hasImage end
-			dot.Visible = iconObj == nil and spec ~= nil and not hasImage
-			badge.Visible = hasImage or iconObj ~= nil or dot.Visible
+			dot.Visible = iconObj == nil and not hasImage
 
 			local rich = st.rich == true
 			local title = (st.title ~= nil and st.title ~= "") and st.title or nil
@@ -10431,7 +10278,7 @@ local labelKit = (function()
 			contentLabel.Visible = content ~= nil
 			contentLabel.Text = content or ""
 			contentLabel.RichText = rich
-			contentLabel.TextColor3 = title and theme.Dim or theme.Text
+			contentLabel.TextColor3 = title and theme.SubText or theme.Dim
 
 			t.duration = computeDuration(st)
 			t.progTarget = normProgress(st.progress)
@@ -10445,10 +10292,17 @@ local labelKit = (function()
 				barMode = "none"
 			end
 			if st.showBar == false then barMode = "none" end
-			track.Visible = barMode ~= "none"
-			if barMode ~= "loading" then fill.Position = UDim2.new(0, 0, 0, 0) end
+			arcWrap.Visible = barMode ~= "loading"
+			spinC.Visible = barMode == "loading"
 			if barMode == "progress" and t.progShown == 0 and t.progTarget and t.progTarget > 0 and t.first then
 				t.progShown = t.progTarget
+			end
+			if barMode == "none" then
+				setRing(1)
+			elseif barMode == "progress" then
+				setRing(t.progShown)
+			elseif barMode == "timer" then
+				setRing(1 - c01(t.elapsed / t.duration))
 			end
 
 			closeBtn.Visible = st.closable ~= false
@@ -10463,13 +10317,11 @@ local labelKit = (function()
 			t.elapsed = 0
 			refresh()
 		end
-		--đổi accent / theme khi toast đang hiện thì toast cũng đổi màu theo
 		local themeFn = onTheme(function()
 			if t.dead or t.closed then return end
 			refresh()
 		end)
 
-		--Dọn dẹp / đóng
 		function t.destroy()
 			if t.dead then return end
 			t.dead = true
@@ -10494,7 +10346,7 @@ local labelKit = (function()
 			if toastDrag and toastDrag.t == t then toastDrag = nil end
 			if swipeDir then
 				t.swiped = true
-				swipeM:Goal(swipeDir * (t.nw + 80))
+				swipeM:Goal(swipeDir * (t.cw + 80))
 			end
 			appearM.w, appearM.d = 18, 1
 			appearM:Goal(0)
@@ -10517,9 +10369,9 @@ local labelKit = (function()
 		end
 
 		function t.tick(dt)
-			if t.spin and iconObj then
-				t.spinAngle = (t.spinAngle + dt * 420) % 360
-				iconObj.holder.Rotation = t.spinAngle
+			if barMode == "loading" then
+				t.spinAngle = (t.spinAngle + dt * 330) % 360
+				spinGrad.Rotation = t.spinAngle
 			end
 			local paused = t.paused or t.held or (t.hover and st.pauseOnHover ~= false)
 			if t.duration and not paused then
@@ -10530,14 +10382,11 @@ local labelKit = (function()
 				end
 			end
 			if barMode == "timer" then
-				fill.Size = UDim2.new(1 - c01(t.elapsed / t.duration), 0, 1, 0)
+				setRing(1 - c01(t.elapsed / t.duration))
 			elseif barMode == "progress" then
 				local target = t.progTarget or 0
 				t.progShown = t.progShown + (target - t.progShown) * c01(dt * 12)
-				fill.Size = UDim2.new(c01(t.progShown), 0, 1, 0)
-			elseif barMode == "loading" then
-				fill.Size = UDim2.new(0.35, 0, 1, 0)
-				fill.Position = UDim2.new((os.clock() * 0.8) % 1.5 - 0.35, 0, 0, 0)
+				setRing(t.progShown)
 			end
 		end
 
@@ -10548,7 +10397,7 @@ local labelKit = (function()
 			if not d.moved and (math.abs(delta.X) > 8 or math.abs(delta.Y) > 8) then d.moved = true end
 			if d.moved and st.swipe ~= false then
 				local dx = delta.X
-				if dirX ~= 0 and dx * dirX < 0 then dx = dx * 0.25 end --kéo ngược chiều: có lực cản
+				if dirX ~= 0 and dx * dirX < 0 then dx = dx * 0.25 end
 				swipeM:Snap(dx)
 			end
 		end
@@ -10557,7 +10406,7 @@ local labelKit = (function()
 			t.held = false
 			if t.closed then return end
 			if d.moved then
-				if st.swipe ~= false and math.abs(swipeV) > t.nw * 0.3 then
+				if st.swipe ~= false and math.abs(swipeV) > t.cw * 0.3 then
 					t.close("swipe", swipeV > 0 and 1 or -1)
 				else
 					swipeM:Goal(0)
@@ -10575,7 +10424,6 @@ local labelKit = (function()
 			paint()
 		end
 
-		--Lò xo (tạo sau khi paint đã sẵn sàng)
 		appearM = motor(0, function(v) appearV = v; paint() end, 14, 0.85)
 		heightM = motor(0, function(v) heightV = v; paint() end, 16, 1)
 		swipeM = motor(0, function(v) swipeV = v; paint() end, 18, 0.9)
@@ -10607,7 +10455,6 @@ local labelKit = (function()
 			t.close("close")
 		end)
 
-		--đăng ký + giới hạn số toast cùng lúc
 		library.toasts = library.toasts or {}
 		table.insert(holder.list, t)
 		table.insert(library.toasts, t)
@@ -10635,7 +10482,6 @@ local labelKit = (function()
 	local function newToastHandle(state)
 		local h = {Closed = false, state = state, _closeFns = {}, _clickFns = {}}
 
-		--Close() dùng được cả "h:Close()" lẫn "h.Close()"
 		h.Close = function(a, b)
 			local reason = (a == h) and b or a
 			if h.Closed then return end
@@ -10712,7 +10558,7 @@ local labelKit = (function()
 			info = {Content = tostring(info), Duration = duration}
 		end
 
-		local handle = rawget(info, "_handle") --toast xếp hàng trước Init đã có sẵn handle
+		local handle = rawget(info, "_handle")
 		if not handle then
 			local copy = {}
 			for k, v in pairs(info) do copy[k] = v end
@@ -10753,7 +10599,6 @@ local labelKit = (function()
 		self.notifyPosition = pos
 	end
 
-	--Toast mặc định cho mọi Notify, vd library:SetNotifyDefaults({Duration = 6, PauseOnHover = true, Position = "TopCenter"})
 	function library:SetNotifyDefaults(tbl)
 		self.notifyDefaults = type(tbl) == "table" and tbl or nil
 	end
@@ -10764,7 +10609,6 @@ local labelKit = (function()
 		self.notifyWidth = tonumber(n)
 		if self.root then self:_refreshNotify() end
 	end
-	--Danh sách handle của các toast đang hiện
 	function library:GetNotifications()
 		local out = {}
 		for _, t in ipairs(self.toasts or {}) do
@@ -10773,7 +10617,6 @@ local labelKit = (function()
 		return out
 	end
 
-	--Lối tắt: library:NotifySuccess("Xong") | NotifyError("Lỗi", "chi tiết", 5) | NotifyWarning | NotifyInfo | NotifyLoading
 	for _, kind in ipairs({"Success", "Error", "Warning", "Info", "Loading"}) do
 		library["Notify" .. kind] = function(self, info, duration, extra)
 			if type(info) == "table" then
@@ -10802,13 +10645,11 @@ local labelKit = (function()
 		self.pendingNotify = nil
 	end
 
-	--Bề rộng toast / vị trí theo màn hình mới (gọi từ Relayout)
 	function library:_refreshNotify()
 		for _, t in ipairs(self.toasts or {}) do
 			if t.resize then t.resize() end
 		end
 	end
-
 
 	return {create = createLabel, api = labelApi, normalize = normalizeLabel}
 end)()
@@ -10840,8 +10681,6 @@ local function loadOptions(option, holder)
 end
 
 local function getFnctions(parent)
-	--AddLabel("chữ") | AddLabel("chữ", {style = "info", ...}) | AddLabel({text, title, style, icon, value, color, rich, copy, callback, ...})
-	--Xem mô tả đầy đủ ở khối LABEL v5. Gọi sau library:Init() thì label hiện ngay.
 	function parent:AddLabel(option, extra)
 		if type(option) == "string" or type(option) == "number" then
 			local text = tostring(option)
@@ -11028,9 +10867,6 @@ function library:CreateWindow(title, icon)
 	return window
 end
 
---Thông báo: library:Notify được định nghĩa trong khối NOTIFY v5 (phía trên, cạnh AddLabel)
-
---Nút tròn bật / tắt UI trên điện thoại (kéo được): nền đen, viền LED chạy quanh, không icon, có hiệu ứng khi ẩn / hiện
 local function clampMobileButton()
 	local btn = library.mobileGui
 	if not btn then return end
@@ -11043,9 +10879,8 @@ end
 local function createMobileButton()
 	if library.mobileGui or not library.root then return end
 	local size = library._pick(48, 44, 40)
-	local RING = 2 --độ dày viền LED
+	local RING = 2
 
-	--nút: tròn, đen, không icon
 	local btn = library:Create("TextButton", {
 		Name = "MobileToggle",
 		ZIndex = POPUP_Z - 1,
@@ -11058,8 +10893,6 @@ local function createMobileButton()
 	corner(btn, size / 2)
 	local pressScale = library:Create("UIScale", {Parent = btn})
 
-	--viền LED: UIStroke + UIGradient xoay. Đầu sáng chạy quanh nút, phần còn lại của vòng chỉ le lói.
-	--library.mobileLed = "rainbow" cho LED đổi màu cầu vồng (mặc định theo màu accent).
 	local sweep = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 0),
 		NumberSequenceKeypoint.new(0.18, 0.55),
@@ -11079,7 +10912,6 @@ local function createMobileButton()
 	})
 	addGradient(ledStroke)
 
-	--quầng sáng mờ bên ngoài viền (2 lớp, cùng gradient xoay)
 	local function halo(extra, thickness)
 		local f = library:Create("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
@@ -11118,12 +10950,10 @@ local function createMobileButton()
 	library.mobileGui = btn
 	clampMobileButton()
 
-	--hiệu ứng: scaleM = nhấn / kéo / nảy khi bật tắt, openM = UI đang mở (1) hay ẩn (0), burstM = LED bừng sáng
 	local scaleM = motor(1, function(v) pressScale.Scale = v end, 24, 0.5)
 	local openM = motor(library.open and 1 or 0, function() end, 8, 1)
 	local burstM = motor(0, function() end, 4.5, 1)
 
-	--vòng sóng lan ra khi HIỆN UI, thu vào khi ẨN UI
 	local function ripple(opening, reach, thickness)
 		local ring = library:Create("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
@@ -11159,7 +10989,6 @@ local function createMobileButton()
 		end
 	end
 
-	--library:Close() gọi hàm này mỗi lần bật / tắt UI (kể cả khi bấm phím tắt)
 	library.mobileFx = function(open)
 		openM:Goal(open and 1 or 0)
 		burstM:Snap(1)
@@ -11176,7 +11005,6 @@ local function createMobileButton()
 		end
 	end
 
-	--LED chạy quanh nút: mở UI thì quay nhanh + sáng; ẩn UI thì quay chậm, mờ và "thở" như đèn chờ
 	local angle, wasRainbow, loop = 0, false, nil
 	loop = bind(runService.RenderStepped, function(dt)
 		if not btn.Parent then
@@ -11231,7 +11059,7 @@ local function createMobileButton()
 			local d = (input.Position - startMouse) / library.uiScale
 			if d.Magnitude > (TOUCH and 10 or 6) then
 				if not moved then
-					scaleM:Goal(1.1) --đang kéo: nút phồng nhẹ
+					scaleM:Goal(1.1)
 				end
 				moved = true
 			end
@@ -11253,7 +11081,6 @@ local function createMobileButton()
 	end)
 end
 
---Bàn phím ảo: đẩy cả UI lên khi ô nhập đang focus nằm dưới bàn phím
 local function avoidKeyboard()
 	if not library.root then return end
 	local shift = 0
@@ -11264,7 +11091,7 @@ local function avoidKeyboard()
 			local inset = guiService:GetGuiInset().Y
 			local kbTop = inputService.OnScreenKeyboardPosition.Y
 			if kbTop <= 0 or kbTop >= screenH + inset then
-				kbTop = (screenH + inset) * 0.5 --không đọc được vị trí bàn phím: coi như che nửa dưới màn hình
+				kbTop = (screenH + inset) * 0.5
 			end
 			local current = -library.root.Position.Y.Offset
 			local bottom = box.AbsolutePosition.Y + current + box.AbsoluteSize.Y + inset + 14
@@ -11276,7 +11103,6 @@ local function avoidKeyboard()
 	tween(library.root, 0.2, {Position = UDim2.fromOffset(0, -shift)})
 end
 
---Tính lại co giãn + vị trí khi màn hình đổi kích thước (xoay màn hình, kéo cửa sổ, đổi độ phân giải)
 function library:Relayout()
 	if not self.base or not self.root then return end
 	if self.activePopup then
@@ -11310,7 +11136,6 @@ function library:Relayout()
 	end
 end
 
---Xếp lại toàn bộ window theo vị trí mặc định (bỏ vị trí người dùng đã kéo)
 function library:Arrange()
 	for _, window in next, self.windows do
 		window.moved = false
@@ -11318,7 +11143,6 @@ function library:Arrange()
 	self:Relayout()
 end
 
---library:SetScale("auto") hoặc library:SetScale(1.25)
 function library:SetScale(value)
 	if type(value) == "number" then
 		self.scaleSetting = math.clamp(value, 0.4, 4)
@@ -11410,7 +11234,6 @@ function library:Init()
 		self.base.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 	end
 
-	--mọi thứ nằm trong root; root được UIScale co giãn theo màn hình
 	self.root = self.root or self:Create("Frame", {
 		Name = "Root",
 		Size = UDim2.new(1, 0, 1, 0),
@@ -11419,7 +11242,6 @@ function library:Init()
 	})
 	self.scaleObj = self.scaleObj or self:Create("UIScale", {Parent = self.root})
 
-	--điểm gốc để tính vị trí popup, không phụ thuộc vào GuiInset
 	self.origin = self.origin or self:Create("Frame", {
 		Name = "Origin",
 		Size = UDim2.new(0, 0, 0, 0),
@@ -11489,7 +11311,6 @@ function library:Close()
 	end
 end
 
---Huỷ hoàn toàn: gỡ UI và ngắt mọi kết nối. Muốn dùng lại thì chạy lại script để tạo library mới.
 function library:Destroy()
 	if self.activePopup then
 		pcall(function()
@@ -11522,7 +11343,6 @@ function library:Destroy()
 	self.notifyHolders, self.toasts, self.toastIds, self.pendingNotify = nil, nil, nil, nil
 end
 
---Đóng popup khi bấm ra ngoài
 bind(inputService.InputBegan, function(input)
 	if isPress(input) and library.activePopup then
 		local popup = library.activePopup
@@ -11535,7 +11355,6 @@ bind(inputService.InputBegan, function(input)
 	end
 end)
 
---Phím bật / tắt UI (đặt library.toggleKey = Enum.KeyCode.RightShift)
 bind(inputService.InputBegan, function(input, processed)
 	local key = library.toggleKey
 	if not key or processed then return end
@@ -11545,7 +11364,6 @@ bind(inputService.InputBegan, function(input, processed)
 	end
 end)
 
---Kéo window
 bind(inputService.InputChanged, function(input)
 	if not dragging then return end
 	if input.UserInputType == moveInput or (input.UserInputType == touchInput and input == dragInput) then
@@ -11560,7 +11378,6 @@ bind(inputService.InputEnded, function(input)
 	end
 end)
 
---Chống AFK
 task.spawn(function()
 	task.wait(1)
 	pcall(function()

@@ -1491,10 +1491,11 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 	local function layoutHead(showSub)
 		local w = -(titleX + 52)
 		if showSub then
-			titleLabel.Position = UDim2.new(0, titleX, 0.5, -17)
-			titleLabel.Size = UDim2.new(1, w, 0, 17)
-			subLabel.Position = UDim2.new(0, titleX, 0.5, 4)
-			subLabel.Size = UDim2.new(1, w, 0, 13)
+			--nhãn cao dư một chút (18 / 16) để chân dấu tiếng Việt (ậ, ị, ...) không bị cắt; tâm chữ giữ nguyên
+			titleLabel.Position = UDim2.new(0, titleX, 0.5, -18)
+			titleLabel.Size = UDim2.new(1, w, 0, 18)
+			subLabel.Position = UDim2.new(0, titleX, 0.5, 2)
+			subLabel.Size = UDim2.new(1, w, 0, 16)
 		else
 			titleLabel.Position = UDim2.new(0, titleX, 0, 0)
 			titleLabel.Size = UDim2.new(1, w, 1, 0)
@@ -1594,9 +1595,19 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 		})
 		padding(parentTable.content, 6, 6, 2, 6)
 	else
-		parentTable.content = library:Create("ScrollingFrame", {
+		--Body: khung cắt, cao đúng phần nằm dưới header (= 0 khi window thu gọn). Khung cuộn nằm trong Body và chừa STRIP ở đáy.
+		--Nếu đặt khung cuộn thẳng vào card thì lúc thu gọn nó cao (0 - STRIP) = âm, Roblox vẽ lật ngược lên đè lên đáy header.
+		--Trong Body thì dù âm hay đang trượt dở, phần thừa vẫn bị cắt hết.
+		parentTable.body = library:Create("Frame", {
+			Name = "Body",
 			Position = UDim2.new(0, 0, 0, size),
-			Size = UDim2.new(1, 0, 1, -(size + STRIP)),
+			Size = UDim2.new(1, 0, 1, -size),
+			BackgroundTransparency = 1,
+			ClipsDescendants = true,
+			Parent = card
+		})
+		parentTable.content = library:Create("ScrollingFrame", {
+			Size = UDim2.new(1, 0, 1, -STRIP),
 			BackgroundTransparency = 1,
 			ScrollBarThickness = library._pick(4, 3, 3),
 			ScrollBarImageColor3 = theme.Accent,
@@ -1604,7 +1615,7 @@ local function createOptionHolder(holderTitle, parent, parentTable, subHolder)
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			ElasticBehavior = Enum.ElasticBehavior.Never,
 			CanvasSize = UDim2.new(0, 0, 0, 0),
-			Parent = card
+			Parent = parentTable.body
 		})
 		parentTable.scroller = parentTable.content
 		padding(parentTable.content, 12, 12, 12, 2)
